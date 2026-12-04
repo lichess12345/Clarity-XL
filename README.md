@@ -1,2 +1,71 @@
 # Clarity-XL
-Open-source VST3 restoration/mastering plugin for AI-generated &amp; codec-damaged audio: HPSS shimmer cleaner, resonance suppressor, resynthesis (sub, harmonics, Maag-style air band), analog motion, tri-band waveshaper/clipper with ADAA, linear-phase M/S EQ &amp; stereo tools. JUCE 8 / C++17.
+
+**Open-source restoration / mastering VST3 for AI-generated and codec-damaged audio** (Suno, Udio, MP3, low-bitrate streams).
+Removes the "watery" shimmer and resonances, restores what got lost (sub, harmonics, air), adds analog-style motion,
+a tri-band waveshaper/clipper and Utility-style stereo tools with a linear-phase Mid/Side EQ.
+
+Built with JUCE 8 (C++17), CMake. Windows VST3 + Standalone (Linux builds for tests).
+
+> Made by a musician together with an AI coding agent. Published so that other humans **and agents** don't have to
+> reinvent the wheel: every DSP block is self-contained, documented and covered by offline tests.
+> See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`AGENTS.md`](AGENTS.md).
+
+---
+
+## Features
+
+| Tab / block | What it does |
+|---|---|
+| **CLEAN** | STFT spectral cleaner. HPSS split (median over time = harmonic, median over frequency = percussive); energy that is neither (AI shimmer, codec "birdies", watery hash) is attenuated, weighted by flux and a draggable 4-node band-weight curve. Resonance suppressor (peaks above a smoothed envelope, persistence-weighted). Delta monitoring. **Standard** (one 2048 STFT) or **Multi** resolution (4096 below / 1024 above a linear-phase 2 kHz split). Switched off = FFT not computed at all. |
+| **RESYNTH** | *LOW*: sub-octave synthesis (upper limit set as a **musical note** E1-C3) + bass harmonics. *MID/HIGH*: harmonic exciters. *AIR*: **Maag-EQ4-style air band** (boost-only broad shelf, 2.5/5/10/15/20/40 kHz, up to +15 dB, linear phase, modelled in the analog domain so 40 kHz works without cramping) + **Air Regen** (bandwidth extension: rebuilds the top octave that codecs cut off). |
+| **MOTION** | 4 bands, each switchable: slow random allpass/gain drift independently per channel (analog "breathing"), spread, lean, level. Inspired by the idea behind Lacuna-style stereo animators. |
+| **SHAPER** | 3 bands, each switchable: Soft/Hard clip, Tanh, Sine/Tri fold, Linear; drive, ceiling, **sym/asym**, **2nd and 3rd harmonic generators** (level independent Chebyshev), mix, output. Anti-aliasing = oversampling (FIR half-band, max quality) **plus 1st-order ADAA**. DC created by asymmetry is removed from the *difference signal only*. **Output clipper** on the band sum (soft/hard, ceiling, optional look-ahead 0-5 ms with an automatic suggestion from measured peak rise time). |
+| **ANALYZER** | SPAN-style analyzer (Blackman-Harris, 4k-32k FFT, fractional-octave smoothing, slope, averaging, max hold, hover readout with note names), **Mid + Side in two colours**. Utility-style **stereo section**: Mono, Bass Mono (20-300 Hz, 12/24/48 dB/oct) with Audition, Width 0-400 %, Balance, Mid/Side volume and a **linear-phase Mid/Side EQ** (per channel: high pass - bell - low pass, each band click-to-toggle, drag on the spectrum). Whole section switchable. |
+| **Global** | Band filters for Motion + Shaper: **Min Phase** (LR24), **Analog** (LR12), **Mixed** (min phase below an adjustable split, linear phase above), **Linear Phase** (LR-shaped FIR, selectable slope). Oversampling live/render (off/2x/4x/8x, render used automatically when the host bounces offline). Auto gain (output follows input level), volume in/out with gang link, bit-exact latency-compensated bypass, automatic DC removal, resizable UI, presets. |
+
+Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase filters + the 4096 STFT); the host compensates it. Not intended for live tracking.
+
+## Build
+
+### Windows (one click)
+1. Download / clone this repo.
+2. Double-click **`Build-Windows.bat`** (asks for admin rights once).
+   It installs VS 2022 Build Tools + CMake via winget if missing, clones JUCE 8.0.4, builds gently (2 compiler processes),
+   closes Bitwig (to release the old DLL — save your project first!) and installs to `C:\Program Files\Common Files\VST3\Clarity-XL.vst3`.
+   Log: `Documents\clarity-build-log.txt`.
+
+### Manual (any OS)
+```bash
+git clone --branch 8.0.4 --depth 1 https://github.com/juce-framework/JUCE.git JUCE
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target ClarityXL_VST3
+```
+
+### Tests (Linux, headless)
+```bash
+cmake -B build-test -DCMAKE_BUILD_TYPE=Release -DCLARITY_BUILD_TESTS=ON
+cmake --build build-test -j4
+./build-test/ClarityEngineTest_artefacts/Release/ClarityEngineTest        # spectral engine
+./build-test/ClarityEnhanceTest_artefacts/Release/ClarityEnhanceTest      # crossovers, motion, shaper, chain
+./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot --proctest # full processor: bypass, latency, auto gain, M/S EQ ...
+./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot --bench    # CPU
+./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot out.png 0 tabAnalyzer   # UI screenshot
+```
+Headless Linux builds may need stub X11 extension headers (`-DCMAKE_CXX_FLAGS=-I/path/to/stubs`); ALSA/JACK/curl are disabled in CMake.
+
+## Quick start
+- AI vocal / Suno master: preset **AI Vocal Shimmer** or **Restore Lost (Suno Master)**, then press **Delta** to hear only what is removed.
+- Dull, cut-off top end: **Air Regen 20-40 %**, then **Air Band** at 10-20 kHz. (40 kHz is very subtle.)
+- Bass to mono: Analyzer tab -> Bass Mono 100 % at 100-150 Hz, check with Audition.
+- Side bass out, keep it in the mid: Analyzer -> **EQ SIDE**, click the high-pass point, drag it to ~150 Hz.
+
+## Credits & inspiration
+- Shimmer detection ideas: [Deshimmer](https://github.com/TheApeMachine) (MIT) - implementation here is original.
+- Air band behaviour modelled after published descriptions of the Mäag Audio EQ4 and the free Luftikus (lkjb).
+- Waveshaper/clipper workflow inspired by Piranha (Darkpalace Studio), StandardCLIP (SIR Audio Tools), MWaveShaper (MeldaProduction).
+- Analyzer modelled on the workflow of Voxengo SPAN, stereo tools on Ableton Utility.
+
+All names are trademarks of their owners; this project is not affiliated with or endorsed by any of them and contains none of their code.
+
+## License
+**AGPL-3.0** (required because the plugin links JUCE 8 under its AGPLv3 option). See `LICENSE`.

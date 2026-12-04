@@ -1,0 +1,39 @@
+# Clarity-XL architecture
+
+Signal flow (all stages latency-aligned, total latency constant for every setting):
+
+```
+input ─► Volume In ─► CLEAN (STFT engine[s]) ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out
+  │                                              │                                (FIR, M/S)
+  └─► dryTotal delay (bit-exact bypass) ─────────┴── Resynthesis (oversampled lane)
+                                                     Motion (base rate, BandSplitter)
+                                                     Shaper (BandSplitter ► per-band oversampling + ADAA ► output clipper)
+```
+
+## Source map
+
+| File | Responsibility |
+|---|---|
+| `SpectralEngine.*` | STFT (periodic Hann, 75 % overlap, OLA 2/3, latency = FFT size). Linked-stereo magnitude, HPSS medians, shimmer score (residual × flux/deviation × spikiness, HF-aware), resonance excess over a smoothed envelope with persistence, soft knee, attack/release per bin, band-weight nodes. Relative level gates (quiet HF of real masters is far below -80 dBFS/bin). |
+| `Crossover.*` | `PartitionedFir`: uniform-partitioned overlap-save convolution, several IRs share one input spectrum, IR changes crossfade over one partition, two-slot generation scheme (safe while the audio thread reads). `BandSplitter`: N-band split, modes MinPhase (LR24 + allpass compensation), Analog (LR12, inverted HP), Mixed (IIR below `mixHz`, FIR above), Linear (complementary FIR: bands = differences of low-passes, so the band sum is exact by construction). `designFromMagnitude`: linear-phase FIR from any zero-phase magnitude (dense grid IFFT, Hann window). |
+| `SimdMath.h` | Complex MAC kernels: SSE2 baseline (every x86-64) and AVX2+FMA selected at runtime via CPUID. |
+| `Enhancer.*` | Sub-octave divider (envelope following), 3-band harmonic exciter, Air Regen (bandwidth extension). |
+| `MotionStage.*` | 4-band drift/spread/lean/level, per-band on/off, crossfades neutral <-> active, pure-delay neutral path. |
+| `Shaper.*` | Curves + closed-form antiderivatives (ADAA 1st order), asym via bias + softer negative side, env-normalised Chebyshev 2nd/3rd generators, DC removal on the difference only, look-ahead clip-limiter (sliding min + box average, constant latency), rise-time based look-ahead suggestion. |
+| `CharacterChain.*` | Lanes 1x/2x/4x/8x padded to equal latency (live/render switch never changes PDC); Resynthesis -> Motion -> Shaper. |
+| `StereoTools.*` | One FIR pass per M and S channel with two outputs (below/above bass-mono frequency) that already contain the M/S EQ and the air band: bass mono, width, audition, mid/side volume, balance - all linear phase, time aligned. Redesign rate-limited, crossfaded. |
+| `Analyzer.*` | Lock-free capture ring (audio thread) + FFT on the GUI thread, Blackman-Harris, prefix-sum fractional-octave smoothing. |
+| `PluginProcessor.*` | Parameters, presets, stage order (`processClean`, `removeDc`, `processStereo`, `applyAutoGain`), latency bookkeeping, bit-exact bypass. |
+| `PluginEditor.*` | Scaled fixed-aspect UI (1060×740 base), tabs, panels, draggable nodes (reduction weights, M/S EQ), meters. Timers only run for visible tabs. |
+
+## Design rules used throughout
+1. **Constant latency.** Every optional path is replaced by a delay of identical length when inactive; FIR splitters keep running so switching never drops audio.
+2. **Exact reconstruction.** Complementary FIR structures make band sums exact independent of IR state (even mid-crossfade).
+3. **Neutral = transparent.** Default parameters are bit-exact or within 1e-5 of the delayed input (see `--proctest`).
+4. **No DC filter on the dry signal** where avoidable: DC created by processing is removed from the difference signal.
+5. **Real-time safety.** No locks; IR redesign happens on the audio thread but is rate limited; GUI reads atomics / double buffers.
+
+## Known limitations / ideas
+- Latency ≈ 200 ms @ 48 kHz (linear-phase FIRs + 4096 STFT). A low-latency mode (IIR only, smaller FFT) would be a good contribution.
+- Enhancer's internal IIR filters only shape generated content; they are not linear phase.
+- No AAX/AU/CLAP targets configured (JUCE supports them).
