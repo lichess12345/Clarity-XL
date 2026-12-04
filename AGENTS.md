@@ -1,0 +1,9 @@
+# Notes for AI coding agents
+
+- **Build/test loop (Linux):** configure with `-DCLARITY_BUILD_TESTS=ON`, then run `ClarityEnhanceTest`, `ClarityEngineTest` and `ClaritySnapshot --proctest`. All must print OK/PASSED before shipping. `ClaritySnapshot <png> <preset> <buttonComponentID>` renders the UI (e.g. `tabShaper`, `tabAnalyzer`, `tabMotion`) for visual checks.
+- **Use `-j4` or less** when compiling JUCE on small machines; on Windows the bat uses `/m:1` + `CL=/MP2` because parallel MSBuild crashed a low-RAM laptop. LTO is disabled (MSVC ICE in LTCG).
+- **Adding a parameter:** `ParamID` in `PluginProcessor.h` -> `createLayout()` -> the matching `current*()` struct builder -> UI attachment. Presets reset everything except `bypass` and `*On` toggles before applying their values.
+- **Adding a processing stage:** keep latency constant (pad with `DelayLine`), add it to `prepareToPlay` latency sum and to `dryTotal`, provide a neutral path, extend `--proctest`.
+- **Band splitting:** use `BandSplitter` (never raw LR filters) so the global filter mode applies; for fixed internal splits use Linear mode with slope 2 (minimal pre-ringing).
+- **Linear-phase EQ curves:** build a magnitude lambda and call `BandSplitter::designFromMagnitude`; analog prototypes can be evaluated directly (no bilinear cramping, works above Nyquist corners such as a 40 kHz air band).
+- Windows path assumptions live only in `Build-Windows.bat`.
