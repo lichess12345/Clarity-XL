@@ -1,0 +1,663 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using APVTS = juce::AudioProcessorValueTreeState;
+
+static constexpr std::array<float, 4> defaultNodeHz  { 100.0f, 400.0f, 3000.0f, 9000.0f };
+static constexpr std::array<float, 4> defaultNodeAmt { -0.8f, -0.3f, 0.2f, 0.5f };
+
+APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
+{
+    using namespace juce;
+    std::vector<std::unique_ptr<RangedAudioParameter>> p;
+    auto pct = [] (float v, int) { return String (juce::roundToInt (v * 100.0f)) + " %"; };
+    auto ms  = [] (float v, int) { return String (juce::roundToInt (v)) + " ms"; };
+    auto db  = [] (float v, int) { return String (v, 1) + " dB"; };
+    auto two = [] (float v, int) { return String (v, 2); };
+    auto hz  = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : String (juce::roundToInt (v)) + " Hz"; };
+
+    auto add = [&] (const String& id, const String& name, NormalisableRange<float> r, float def,
+                    std::function<String (float, int)> fmt, const String& label = {})
+    {
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def,
+                     AudioParameterFloatAttributes().withStringFromValueFunction (fmt).withLabel (label)));
+    };
+
+    add (ParamID::strength,   "Strength",   { 0.0f, 2.0f, 0.01f }, 1.0f, pct);
+    add (ParamID::detail,     "Detail",     { 0.0f, 1.0f, 0.01f }, 0.3f, pct);
+    add (ParamID::attack,     "Attack",     { 1.0f, 100.0f, 0.1f, 0.5f }, 5.0f, ms);
+    add (ParamID::release,    "Release",    { 10.0f, 500.0f, 1.0f, 0.5f }, 150.0f, ms);
+    add (ParamID::bright,     "Bright",     { -6.0f, 6.0f, 0.1f }, 0.0f, db);
+    add (ParamID::harmonic,   "Harmonic",   { 1.0f, 5.0f, 0.01f }, 2.0f, two);
+    add (ParamID::percussive, "Percussive", { 1.0f, 5.0f, 0.01f }, 2.0f, two);
+    add (ParamID::knee,       "Knee",       { 0.0f, 12.0f, 0.1f }, 3.0f, db);
+    add (ParamID::transient,  "Transient",  { 0.0f, 1.0f, 0.01f }, 0.5f, two);
+    add (ParamID::resDepth,   "Res Depth",  { 0.0f, 1.0f, 0.01f }, 0.5f, two);
+    add (ParamID::resSel,     "Selectivity",{ 0.0f, 1.0f, 0.01f }, 0.5f, two);
+    add (ParamID::resThr,     "Res Threshold", { 0.0f, 12.0f, 0.1f }, 3.0f, db);
+    add (ParamID::range,      "Range",      { 3.0f, 24.0f, 0.1f }, 12.0f, db);
+    add (ParamID::mix,        "Mix",        { 0.0f, 1.0f, 0.01f }, 1.0f, pct);
+    add (ParamID::output,     "Output",     { -24.0f, 24.0f, 0.1f }, 0.0f, db);
+    add (ParamID::input,      "Input",      { -24.0f, 24.0f, 0.1f }, 0.0f, db);
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::ioLink, 1 }, "Volume Link", true));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::autoGain, 1 }, "Auto Gain (Out = In)", true));
+
+    // Enhance
+    add (ParamID::sub,      "Sub",        { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    // sub upper limit as a musical note (E1 .. C3), so it can follow the key of the song
+    {
+        StringArray notes;
+        static const char* nn[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        for (int m = 28; m <= 48; ++m)   // MIDI 28 = E1 .. 48 = C3
+            notes.add (String (nn[m % 12]) + String (m / 12 - 1) + "  " + String (440.0 * std::pow (2.0, (m - 69) / 12.0), 1) + " Hz");
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::subNote, 1 }, "Sub Note", notes, 12));   // E2 82.4 Hz
+    }
+    add (ParamID::lowHarm,  "Low Harmonics",  { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    add (ParamID::midHarm,  "Mid Harmonics",  { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    add (ParamID::highHarm, "High Harmonics", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    add (ParamID::air,      "Air",        { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    add (ParamID::airBand,  "Air Band",   { 0.0f, 15.0f, 0.1f }, 0.0f, db);
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::airBandHz, 1 }, "Air Band Freq",
+                 StringArray { "2.5 kHz", "5 kHz", "10 kHz", "15 kHz", "20 kHz", "40 kHz" }, 3));
+    // stereo (analyzer tab): bass mono below / width above
+    add (ParamID::monoAmt, "Mono Below", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    add (ParamID::monoHz,  "Mono Freq",  { 20.0f, 300.0f, 1.0f, 0.5f }, 120.0f, hz);
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::monoSlope, 1 }, "Mono Slope",
+                 StringArray { "12 dB/oct", "24 dB/oct", "48 dB/oct" }, 1));
+    add (ParamID::width,   "Width", { 0.0f, 4.0f, 0.01f, 0.5f }, 1.0f, pct);
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::monoAll, 1 }, "Mono", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::audition, 1 }, "Bass Audition", false));
+    add (ParamID::balance, "Balance", { -1.0f, 1.0f, 0.01f }, 0.0f,
+         [] (float v, int) { return std::abs (v) < 0.005f ? String ("C") : (v < 0 ? "L " : "R ") + String (juce::roundToInt (std::abs (v) * 100)); });
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::stereoOn, 1 }, "Stereo / MS-EQ On", true));
+    add (ParamID::midVol,  "Mid Volume",  { -24.0f, 12.0f, 0.1f }, 0.0f, db);
+    add (ParamID::sideVol, "Side Volume", { -24.0f, 12.0f, 0.1f }, 0.0f, db);
+    for (int c = 0; c < 2; ++c)
+    {
+        const String cn = c == 0 ? "Mid EQ " : "Side EQ ";
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::eq (c, "HpOn"), 1 },   cn + "High Pass On", false));
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::eq (c, "BellOn"), 1 }, cn + "Bell On", false));
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::eq (c, "LpOn"), 1 },   cn + "Low Pass On", false));
+        add (ParamID::eq (c, "LowCut"),   cn + "High Pass", { 20.0f, 1000.0f, 1.0f, 0.3f }, 80.0f, hz);
+        add (ParamID::eq (c, "BellFreq"), cn + "Bell Freq", { 30.0f, 18000.0f, 1.0f, 0.3f }, 1000.0f, hz);
+        add (ParamID::eq (c, "BellGain"), cn + "Bell Gain", { -18.0f, 18.0f, 0.1f }, 0.0f, db);
+        add (ParamID::eq (c, "BellQ"),    cn + "Bell Q",    { 0.2f, 6.0f, 0.01f, 0.5f }, 0.7f, two);
+        add (ParamID::eq (c, "HighCut"),  cn + "Low Pass",  { 1000.0f, 22000.0f, 1.0f, 0.4f }, 12000.0f, hz);
+    }
+
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::resolution, 1 }, "Resolution",
+                 StringArray { "Standard", "Multi" }, 0));
+
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osLive, 1 }, "Oversampling Live",
+                 StringArray { "Off", "2x", "4x", "8x" }, 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osRender, 1 }, "Oversampling Render",
+                 StringArray { "Off", "2x", "4x", "8x" }, 3));
+
+    // global band-filter character (Motion + Shaper)
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xMode, 1 }, "Band Filter",
+                 StringArray { "Min Phase", "Analog", "Mixed", "Linear Phase" }, 2));
+    add (ParamID::xMixHz, "Mixed Split", { 60.0f, 400.0f, 1.0f, 0.5f }, 140.0f, hz);
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xSlope, 1 }, "Linear Slope",
+                 StringArray { "12 dB/oct", "24 dB/oct", "48 dB/oct" }, 1));
+    add (ParamID::motionRate, "Motion Rate", { 0.05f, 3.0f, 0.01f, 0.5f }, 0.4f,
+         [] (float v, int) { return String (v, 2) + " Hz"; });
+    const float xdef[3] = { 150.0f, 1200.0f, 6000.0f };
+    for (int i = 0; i < 3; ++i)
+        add (ParamID::xover (i), "Crossover " + String (i + 1), { 40.0f, 16000.0f, 1.0f, 0.3f }, xdef[i], hz);
+    const char* bandName[4] = { "Low", "Low-Mid", "High-Mid", "High" };
+    for (int b = 0; b < 4; ++b)
+    {
+        const String bn = bandName[b];
+        add (ParamID::bMotion (b), bn + " Motion", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+        add (ParamID::bSpread (b), bn + " Spread", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+        add (ParamID::bLean (b),   bn + " Lean",   { -1.0f, 1.0f, 0.01f }, 0.0f,
+             [] (float v, int) { return std::abs (v) < 0.005f ? String ("C") : (v < 0 ? "L " : "R ") + String (juce::roundToInt (std::abs (v) * 100)); });
+        add (ParamID::bLevel (b),  bn + " Level",  { -12.0f, 12.0f, 0.1f }, 0.0f, db);
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::bOn (b), 1 }, bn + " Motion On", true));
+    }
+
+    // Shaper: 3 bands
+    add (ParamID::shX (0), "Shaper Crossover 1", { 40.0f, 16000.0f, 1.0f, 0.3f }, 150.0f, hz);
+    add (ParamID::shX (1), "Shaper Crossover 2", { 40.0f, 16000.0f, 1.0f, 0.3f }, 2500.0f, hz);
+    const char* sName[3] = { "Shaper Low", "Shaper Mid", "Shaper High" };
+    for (int b = 0; b < 3; ++b)
+    {
+        const String bn = sName[b];
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "On"), 1 }, bn + " On", false));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "Curve"), 1 }, bn + " Curve",
+                     StringArray { "Linear", "Soft Clip", "Hard Clip", "Tanh", "Sine Fold", "Tri Fold" }, 1));
+        add (ParamID::sp (b, "Drive"), bn + " Drive", { 0.0f, 24.0f, 0.1f }, 0.0f, db);
+        add (ParamID::sp (b, "Ceil"),  bn + " Ceiling", { -24.0f, 0.0f, 0.1f }, 0.0f, db);
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "Asym"), 1 }, bn + " Asymmetric", false));
+        add (ParamID::sp (b, "AsymAmt"), bn + " Asym Amount", { 0.0f, 1.0f, 0.01f }, 0.3f, pct);
+        add (ParamID::sp (b, "H2"),  bn + " 2nd Harmonic", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+        add (ParamID::sp (b, "H3"),  bn + " 3rd Harmonic", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+        add (ParamID::sp (b, "Mix"), bn + " Mix", { 0.0f, 1.0f, 0.01f }, 1.0f, pct);
+        add (ParamID::sp (b, "Out"), bn + " Output", { -12.0f, 12.0f, 0.1f }, 0.0f, db);
+    }
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::clipOn, 1 }, "Clipper On", false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::clipMode, 1 }, "Clipper Mode", StringArray { "Soft", "Hard" }, 0));
+    add (ParamID::clipCeil, "Clipper Ceiling", { -12.0f, 0.0f, 0.1f }, -0.3f, db);
+    add (ParamID::clipLook, "Clipper Lookahead", { 0.0f, 5.0f, 0.05f }, 0.0f,
+         [] (float v, int) { return v < 0.025f ? String ("Off") : String (v, 2) + " ms"; });
+
+    for (int i = 0; i < 4; ++i)
+    {
+        add (ParamID::nodeFreq (i), "Node " + String (i + 1) + " Freq", { 20.0f, 20000.0f, 1.0f, 0.25f }, defaultNodeHz[(size_t) i], hz);
+        add (ParamID::nodeAmt (i),  "Node " + String (i + 1) + " Amount", { -1.0f, 1.0f, 0.01f }, defaultNodeAmt[(size_t) i], pct);
+    }
+
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::delta, 1 }, "Delta", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::bypass, 1 }, "Bypass", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::cleanOn, 1 },   "Clean On", true));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::enhanceOn, 1 }, "Resynthesis On", true));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::motionOn, 1 },  "Motion On", true));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::satOn, 1 },     "Shaper On", true));
+    return { p.begin(), p.end() };
+}
+
+ClarityAudioProcessor::ClarityAudioProcessor()
+    : AudioProcessor (BusesProperties()
+                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "STATE", createLayout())
+{
+}
+
+bool ClarityAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto& out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+        return false;
+    return layouts.getMainInputChannelSet() == out;
+}
+
+void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    preparedChannels = std::max (1, getTotalNumOutputChannels());
+    const int nch = preparedChannels;
+    engine.prepare (sampleRate, samplesPerBlock, nch, 0);
+    engineLow.prepare (sampleRate, samplesPerBlock, nch, +1);
+    engineHigh.prepare (sampleRate, samplesPerBlock, nch, -1);
+
+    // fixed 2 kHz split for Multi resolution: linear phase, 12 dB/oct shape, short (~5 ms) -> minimal pre-ringing
+    split2k.prepare (sampleRate, nch, 1, sampleRate > 100000.0 ? 1024 : (sampleRate > 50000.0 ? 512 : 256), 64);
+    clarity::BandSplitter::Config c2; c2.mode = clarity::XoverMode::Linear; c2.slope = 2; c2.hz[0] = 2000.0f;
+    split2k.setConfig (c2);
+    const int ds = split2k.getLatency();
+    const int lat = engineLow.getLatencySamples() + ds;
+    padStd.prepare (nch, lat - engine.getLatencySamples());
+    padHigh.prepare (nch, engineLow.getLatencySamples() - engineHigh.getLatencySamples());
+    dryDelay.prepare (nch, lat);
+
+    lowBuf.setSize (nch, samplesPerBlock); highBuf.setSize (nch, samplesPerBlock); dryBuf.setSize (nch, samplesPerBlock);
+
+    chain.prepare (sampleRate, samplesPerBlock, nch);
+    // long FIR for bass mono + M/S EQ (fine resolution down to ~40 Hz)
+    stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), 256);
+    const int stereoLat = stereo.getLatency();
+    dryTotal.prepare (nch, lat + chain.getLatencySamples() + stereoLat);
+    dryTotalBuf.setSize (nch, samplesPerBlock);
+    capture.sampleRate = sampleRate;
+    agRef = agOut = 0.0; agGain = 1.0f; agCount = 0; dcX = {}; dcY = {};
+    setLatencySamples (lat + chain.getLatencySamples() + stereoLat);
+}
+
+clarity::EngineParams ClarityAudioProcessor::currentParams() const
+{
+    auto v = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    auto vs = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::EngineParams p;
+    p.strength = v (ParamID::strength);
+    p.detail = v (ParamID::detail);
+    p.attackMs = v (ParamID::attack);
+    p.releaseMs = v (ParamID::release);
+    p.brightDb = v (ParamID::bright);
+    p.harmonicMargin = v (ParamID::harmonic);
+    p.percussiveMargin = v (ParamID::percussive);
+    p.kneeDb = v (ParamID::knee);
+    p.transient = v (ParamID::transient);
+    p.resDepth = v (ParamID::resDepth);
+    p.resSelectivity = v (ParamID::resSel);
+    p.resThresholdDb = v (ParamID::resThr);
+    p.rangeDb = v (ParamID::range);
+    p.mix = v (ParamID::mix);
+    p.outputDb = v (ParamID::output);
+    p.delta = v (ParamID::delta) > 0.5f;
+    p.bypass = v (ParamID::bypass) > 0.5f;
+    for (int i = 0; i < 4; ++i)
+    {
+        p.nodeHz[(size_t) i]  = vs (ParamID::nodeFreq (i));
+        p.nodeAmt[(size_t) i] = vs (ParamID::nodeAmt (i));
+    }
+    return p;
+}
+
+clarity::EnhanceParams ClarityAudioProcessor::currentEnhance() const
+{
+    auto v = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::EnhanceParams e;
+    e.sub = v (ParamID::sub);
+    e.subFreq = (float) (440.0 * std::pow (2.0, (28 + (int) v (ParamID::subNote) - 69) / 12.0));
+    e.lowHarm = v (ParamID::lowHarm); e.midHarm = v (ParamID::midHarm); e.highHarm = v (ParamID::highHarm);
+    e.air = v (ParamID::air);
+    // regeneration starts where the air band sits (kept inside the range where it makes sense)
+    static constexpr float airHzTab[6] = { 2500.0f, 5000.0f, 10000.0f, 15000.0f, 20000.0f, 40000.0f };
+    e.airFreq = juce::jlimit (6000.0f, 16000.0f, airHzTab[juce::jlimit (0, 5, (int) v (ParamID::airBandHz))]);
+    return e;
+}
+
+static clarity::FilterCfg filterCfg (const juce::AudioProcessorValueTreeState& apvts)
+{
+    clarity::FilterCfg f;
+    f.mode = (clarity::XoverMode) juce::jlimit (0, 3, (int) apvts.getRawParameterValue (ParamID::xMode)->load());
+    f.mixHz = apvts.getRawParameterValue (ParamID::xMixHz)->load();
+    const int sl = (int) apvts.getRawParameterValue (ParamID::xSlope)->load();
+    f.slope = sl == 0 ? 2 : (sl == 1 ? 4 : 8);
+    return f;
+}
+
+clarity::MotionParams ClarityAudioProcessor::currentMotion() const
+{
+    auto v = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::MotionParams m;
+    for (int b = 0; b < 4; ++b)
+    {
+        auto& bm = m.band[(size_t) b];
+        bm.on = v (ParamID::bOn (b)) > 0.5f;
+        bm.motion = v (ParamID::bMotion (b)); bm.spread = v (ParamID::bSpread (b)); bm.lean = v (ParamID::bLean (b));
+        bm.levelDb = v (ParamID::bLevel (b));
+    }
+    for (int i = 0; i < 3; ++i) m.xoverHz[(size_t) i] = v (ParamID::xover (i));
+    m.rateHz = v (ParamID::motionRate);
+    m.filter = filterCfg (apvts);
+    m.enabled = v (ParamID::motionOn) > 0.5f;
+    return m;
+}
+
+clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
+{
+    auto v = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::ShaperParams s;
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& sb = s.band[(size_t) b];
+        sb.on = v (ParamID::sp (b, "On")) > 0.5f;
+        sb.curve = (clarity::Curve) juce::jlimit (0, 5, (int) v (ParamID::sp (b, "Curve")));
+        sb.driveDb = v (ParamID::sp (b, "Drive")); sb.ceilDb = v (ParamID::sp (b, "Ceil"));
+        sb.asym = v (ParamID::sp (b, "Asym")) > 0.5f; sb.asymAmt = v (ParamID::sp (b, "AsymAmt"));
+        sb.h2 = v (ParamID::sp (b, "H2")); sb.h3 = v (ParamID::sp (b, "H3"));
+        sb.mix = v (ParamID::sp (b, "Mix")); sb.outDb = v (ParamID::sp (b, "Out"));
+    }
+    s.xoverHz = { v (ParamID::shX (0)), v (ParamID::shX (1)) };
+    s.filter = filterCfg (apvts);
+    s.clipOn = v (ParamID::clipOn) > 0.5f;
+    s.clipMode = (int) v (ParamID::clipMode);
+    s.clipDb = v (ParamID::clipCeil);
+    s.lookMs = v (ParamID::clipLook);
+    s.enabled = v (ParamID::satOn) > 0.5f;
+    return s;
+}
+
+void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int nch = std::min (buffer.getNumChannels(), preparedChannels);
+    for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c)
+        buffer.clear (c, 0, buffer.getNumSamples());
+    auto on = [this] (const char* id) { return apvts.getRawParameterValue (id)->load() > 0.5f; };
+    const auto ep = currentParams();
+    const bool cleanOn = on (ParamID::cleanOn);
+
+    const int n = buffer.getNumSamples();
+    if (n > lowBuf.getNumSamples())   // host sent a bigger block than announced
+    {
+        lowBuf.setSize (nch, n, false, false, true); highBuf.setSize (nch, n, false, false, true); dryBuf.setSize (nch, n, false, false, true);
+        dryTotalBuf.setSize (nch, n, false, false, true);
+    }
+    // untouched input for the global bypass (before the input gain)
+    for (int c = 0; c < nch; ++c) dryTotalBuf.copyFrom (c, 0, buffer, c, 0, n);
+    dryTotal.process (dryTotalBuf.getArrayOfWritePointers(), nch, n);
+
+    const float inDb = apvts.getRawParameterValue (ParamID::input)->load();
+    if (std::abs (inDb) > 0.001f && ! ep.bypass)
+        buffer.applyGain (0, n, juce::Decibels::decibelsToGain (inDb));
+    capture.push (0, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+    inMeter.measure (buffer, nch, n);
+
+    // latency-matched dry copy (exact bypass in both modes)
+    for (int c = 0; c < nch; ++c) dryBuf.copyFrom (c, 0, buffer, c, 0, n);
+    dryDelay.process (dryBuf.getArrayOfWritePointers(), nch, n);
+
+    // CLEAN off: the spectral engines (FFT) are not computed at all; the latency-matched dry is used.
+    // When it is switched back on the engines restart from silence and fade in once they are filled.
+    if (cleanOn && ! ep.bypass)
+    {
+        if (! cleanWasOn) { engine.reset(); engineLow.reset(); engineHigh.reset(); cleanFade = -(engineLow.getLatencySamples() + split2k.getLatency()); }
+        processClean (buffer, nch, n, ep, true);
+        if (cleanFade < fadeLen)   // warm-up: dry until the engines are filled, then a short crossfade
+        {
+            for (int i = 0; i < n; ++i, ++cleanFade)
+            {
+                const float w = cleanFade <= 0 ? 0.0f : std::min (1.0f, (float) cleanFade / (float) fadeLen);
+                for (int c = 0; c < nch; ++c)
+                {
+                    float* d = buffer.getWritePointer (c);
+                    d[i] = dryBuf.getSample (c, i) + w * (d[i] - dryBuf.getSample (c, i));
+                }
+            }
+        }
+    }
+    cleanWasOn = cleanOn && ! ep.bypass;
+
+    if (ep.bypass || ! cleanOn)                   // clean off / bypass: exact delayed dry
+        for (int c = 0; c < nch; ++c) buffer.copyFrom (c, 0, dryBuf, c, 0, n);
+    if (ep.delta && ! cleanOn && ! ep.bypass)     // nothing is removed while CLEAN is off
+        for (int c = 0; c < nch; ++c) buffer.clear (c, 0, n);
+
+    const bool wet = ! ep.bypass && ! ep.delta;
+
+    const auto mp = currentMotion();
+    const auto sp = currentShaper();
+    const bool offline = isNonRealtime();
+    renderingNow.store (offline);
+    const int lane = (int) apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load();
+    // Resynthesis + Motion + Shaper (constant latency for every setting)
+    chain.process (buffer, nch, lane, currentEnhance(), on (ParamID::enhanceOn), mp, sp, wet);
+
+    if (ep.bypass)                                 // global bypass: bit-exact, latency-matched dry
+        for (int c = 0; c < nch; ++c) buffer.copyFrom (c, 0, dryTotalBuf, c, 0, n);
+    else
+    {
+        if (wet) removeDc (buffer, nch, n);
+        processStereo (buffer, nch, n, wet);
+        if (wet && on (ParamID::autoGain)) applyAutoGain (buffer, nch, n, inDb);
+        else if (wet) agGain = 1.0f;
+        agShownDb.store (juce::Decibels::gainToDecibels (agGain));
+        if (std::abs (ep.outputDb) > 0.001f)
+            buffer.applyGain (0, n, juce::Decibels::decibelsToGain (ep.outputDb));
+    }
+    capture.push (1, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+    outMeter.measure (buffer, nch, n);
+}
+
+// ---------------------------------------------------------------- stages
+void ClarityAudioProcessor::processClean (juce::AudioBuffer<float>& buffer, int nch, int n, const clarity::EngineParams& ep, bool cleanOn)
+{
+    auto engineParams = ep;
+    engineParams.outputDb = 0.0f;                 // output gain is applied at the very end
+    engineParams.bypass = false;
+    if (! cleanOn) engineParams.delta = false;
+    const int mode = (int) apvts.getRawParameterValue (ParamID::resolution)->load();
+    activeMode.store (mode);
+
+    if (mode == 0)
+    {
+        engine.process (buffer.getArrayOfWritePointers(), nch, n, engineParams);
+        padStd.process (buffer.getArrayOfWritePointers(), nch, n);
+    }
+    else
+    {
+        {
+            float* lo[2] = { lowBuf.getWritePointer (0), nch > 1 ? lowBuf.getWritePointer (1) : nullptr };
+            float* hi[2] = { highBuf.getWritePointer (0), nch > 1 ? highBuf.getWritePointer (1) : nullptr };
+            float* const* bands[2] = { lo, hi };
+            split2k.process (buffer.getArrayOfReadPointers(), nch, n, bands);
+        }
+        engineLow.process (lowBuf.getArrayOfWritePointers(), nch, n, engineParams);
+        engineHigh.process (highBuf.getArrayOfWritePointers(), nch, n, engineParams);
+        padHigh.process (highBuf.getArrayOfWritePointers(), nch, n);
+        for (int c = 0; c < nch; ++c)
+        {
+            buffer.copyFrom (c, 0, lowBuf, c, 0, n);
+            buffer.addFrom (c, 0, highBuf, c, 0, n);
+        }
+    }
+}
+
+void ClarityAudioProcessor::removeDc (juce::AudioBuffer<float>& buffer, int nch, int n)
+{
+    // automatic DC-offset removal (1 Hz, phase shift < 3 deg at 20 Hz)
+    const float a = std::exp (-2.0f * juce::MathConstants<float>::pi * 1.0f / (float) getSampleRate());
+    for (int c = 0; c < std::min (nch, 2); ++c)
+    {
+        float* d = buffer.getWritePointer (c);
+        float x1 = dcX[(size_t) c], y1 = dcY[(size_t) c];
+        for (int i = 0; i < n; ++i) { const float y = d[i] - x1 + a * y1; x1 = d[i]; y1 = y; d[i] = y; }
+        dcX[(size_t) c] = x1; dcY[(size_t) c] = y1;
+    }
+}
+
+void ClarityAudioProcessor::applyAutoGain (juce::AudioBuffer<float>& buffer, int nch, int n, float inDb)
+{
+    // output level follows the (volume-in gained) input level: slow RMS (1.5 s), +-12 dB.
+    // reference is time aligned: dryTotal carries exactly the plugin latency.
+    auto meanSquare = [nch, n] (const juce::AudioBuffer<float>& b)
+    {
+        double ms = 0.0;
+        for (int c = 0; c < nch; ++c) { const auto r = b.getRMSLevel (c, 0, n); ms += (double) r * r; }
+        return ms / std::max (1, nch);
+    };
+    const double refMs = meanSquare (dryTotalBuf) * std::pow (10.0, inDb / 10.0);
+    const double ms = meanSquare (buffer);
+    const double k = std::exp (-(double) n / (1.5 * getSampleRate()));
+    const bool listening = apvts.getRawParameterValue (ParamID::audition)->load() > 0.5f;   // bass audition: hold
+    if (refMs > 1e-8 && ms > 1e-8 && ! listening)
+    {
+        ++agCount;   // warm start: plain running mean first, then exponential
+        const double w = std::max (1.0 - k, 1.0 / (double) agCount);
+        agRef += w * (refMs - agRef);
+        agOut += w * (ms - agOut);
+    }
+    float target = agGain;
+    if (agRef > 1e-7 && agOut > 1e-9)
+        target = (float) std::clamp (std::sqrt (agRef / agOut), 0.25, 4.0);
+    const float g0 = agGain;
+    const float kk = (float) std::exp (-(double) n / (0.4 * getSampleRate()));
+    agGain = target + kk * (agGain - target);
+    buffer.applyGainRamp (0, n, g0, agGain);
+}
+
+clarity::StereoParams ClarityAudioProcessor::currentStereo() const
+{
+    auto v = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::StereoParams p;
+    p.monoHz = v (ParamID::monoHz);
+    const int sl = (int) v (ParamID::monoSlope);
+    p.slope = sl == 0 ? 2 : (sl == 1 ? 4 : 8);
+    p.monoAmt = v (ParamID::monoAmt); p.width = v (ParamID::width);
+    p.monoAll = v (ParamID::monoAll) > 0.5f; p.audition = v (ParamID::audition) > 0.5f;
+    p.balance = v (ParamID::balance);
+    p.midDb = v (ParamID::midVol); p.sideDb = v (ParamID::sideVol);
+    static constexpr float airHzTab[6] = { 2500.0f, 5000.0f, 10000.0f, 15000.0f, 20000.0f, 40000.0f };
+    p.airHz = airHzTab[juce::jlimit (0, 5, (int) v (ParamID::airBandHz))];
+    p.airDb = v (ParamID::enhanceOn) > 0.5f ? v (ParamID::airBand) : 0.0f;
+    for (int c = 0; c < 2; ++c)
+    {
+        auto& e = c == 0 ? p.mid : p.side;
+        e.hpOn = v (ParamID::eq (c, "HpOn")) > 0.5f; e.bellOn = v (ParamID::eq (c, "BellOn")) > 0.5f; e.lpOn = v (ParamID::eq (c, "LpOn")) > 0.5f;
+        e.lowCut = v (ParamID::eq (c, "LowCut"));
+        e.bellFreq = v (ParamID::eq (c, "BellFreq")); e.bellGain = v (ParamID::eq (c, "BellGain")); e.bellQ = v (ParamID::eq (c, "BellQ"));
+        e.highCut = v (ParamID::eq (c, "HighCut"));
+    }
+    return p;
+}
+
+void ClarityAudioProcessor::processStereo (juce::AudioBuffer<float>& buffer, int nch, int n, bool apply)
+{
+    // the analyzer tab's processing can be switched off as a whole; the air band (Resynthesis) rides along
+    auto sp = currentStereo();
+    if (apvts.getRawParameterValue (ParamID::stereoOn)->load() < 0.5f)
+    {
+        const auto air = std::make_pair (sp.airDb, sp.airHz);
+        sp = {}; sp.airDb = air.first; sp.airHz = air.second;
+    }
+    stereo.process (buffer.getWritePointer (0), nch > 1 ? buffer.getWritePointer (1) : nullptr, n, sp, apply);
+}
+
+float ClarityAudioProcessor::reductionAt (float hz) const noexcept
+{
+    if (activeMode.load() == 0) return engine.reductionAt (hz);
+    // crossfade the two engines around the 2 kHz split
+    const float t = std::clamp ((std::log2 (std::max (hz, 1.0f)) - std::log2 (1400.0f)) / (std::log2 (2800.0f) - std::log2 (1400.0f)), 0.0f, 1.0f);
+    return (1.0f - t) * engineLow.reductionAt (hz) + t * engineHigh.reductionAt (hz);
+}
+
+float ClarityAudioProcessor::maxReductionDb() const noexcept
+{
+    return activeMode.load() == 0 ? engine.getMaxReductionDb()
+                                  : std::max (engineLow.getMaxReductionDb(), engineHigh.getMaxReductionDb());
+}
+
+int ClarityAudioProcessor::displayVersion() const noexcept
+{
+    int v = 0;
+    (activeMode.load() == 0 ? engine : engineHigh).getDisplay (v);
+    return v;
+}
+
+// ---------------------------------------------------------------- presets
+const std::vector<Preset>& ClarityAudioProcessor::presets()
+{
+    using namespace ParamID;
+    static const std::vector<Preset> list = {
+        { "Default", { {strength,1.0f},{detail,0.3f},{attack,5},{release,150},{bright,0},{harmonic,2.0f},{percussive,2.0f},
+                       {knee,3},{transient,0.5f},{resDepth,0.5f},{resSel,0.5f},{resThr,3},{range,12},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "AI Vocal Shimmer", { {strength,1.4f},{detail,0.55f},{attack,4},{release,120},{bright,0.5f},{harmonic,2.6f},{percussive,1.6f},
+                       {knee,2},{transient,0.4f},{resDepth,0.35f},{resSel,0.6f},{resThr,4},{range,12},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "Full Mix Gentle", { {strength,0.7f},{detail,0.25f},{attack,8},{release,200},{bright,0.5f},{harmonic,2.2f},{percussive,2.2f},
+                       {knee,4},{transient,0.7f},{resDepth,0.25f},{resSel,0.5f},{resThr,5},{range,6},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "Stem Cleanup", { {strength,1.6f},{detail,0.4f},{attack,3},{release,100},{bright,0},{harmonic,3.2f},{percussive,2.0f},
+                       {knee,2},{transient,0.5f},{resDepth,0.4f},{resSel,0.5f},{resThr,3},{range,15},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "Codec Fix (MP3)", { {strength,1.2f},{detail,0.7f},{attack,2},{release,80},{bright,1.5f},{harmonic,2.0f},{percussive,1.8f},
+                       {knee,2},{transient,0.5f},{resDepth,0.2f},{resSel,0.6f},{resThr,5},{range,10},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "Resonance Tamer", { {strength,0.0f},{detail,0.3f},{attack,5},{release,150},{bright,0},{harmonic,2.0f},{percussive,2.0f},
+                       {knee,3},{transient,0.5f},{resDepth,0.8f},{resSel,0.7f},{resThr,2},{range,12},{mix,1},{output,0},{sub,0},{lowHarm,0},{midHarm,0},{highHarm,0},{air,0} } },
+        { "Restore Lost (Suno Master)", { {strength,0.9f},{detail,0.45f},{attack,5},{release,150},{bright,0},{harmonic,2.4f},{percussive,2.0f},
+                       {knee,3},{transient,0.6f},{resDepth,0.35f},{resSel,0.55f},{resThr,4},{range,9},{mix,1},{output,0},
+                       {sub,0.25f},{subNote,7},{lowHarm,0.2f},{midHarm,0.1f},{highHarm,0.2f},{air,0.3f},{airBand,4.0f},
+                       {ParamID::sp(0,"On"),1},{ParamID::sp(0,"Curve"),3},{ParamID::sp(0,"Drive"),4},{ParamID::sp(0,"H2"),0.2f} } },
+        { "Analog Motion (Mix Bus)", { {strength,0.5f},{detail,0.35f},{resDepth,0.2f},{range,6},
+                       {ParamID::bMotion(0),0.15f},{ParamID::bMotion(1),0.35f},{ParamID::bMotion(2),0.45f},{ParamID::bMotion(3),0.5f},
+                       {ParamID::bSpread(2),0.25f},{ParamID::bSpread(3),0.35f},
+                       {ParamID::sp(0,"On"),1},{ParamID::sp(0,"Drive"),3},{ParamID::sp(0,"H2"),0.1f},{ParamID::sp(1,"On"),1},{ParamID::sp(1,"Drive"),2},
+                       {motionRate,0.3f} } },
+        { "Wide & Alive (Stems)", { {strength,1.0f},{detail,0.4f},{resDepth,0.4f},
+                       {ParamID::bMotion(1),0.4f},{ParamID::bMotion(2),0.6f},{ParamID::bMotion(3),0.6f},
+                       {ParamID::bSpread(1),0.3f},{ParamID::bSpread(2),0.5f},{ParamID::bSpread(3),0.5f},
+                       {ParamID::sp(1,"On"),1},{ParamID::sp(1,"Curve"),3},{ParamID::sp(1,"Drive"),3},{motionRate,0.6f},{air,0.2f} } },
+    };
+    return list;
+}
+
+int ClarityAudioProcessor::getNumPrograms() { return (int) presets().size(); }
+
+const juce::String ClarityAudioProcessor::getProgramName (int index)
+{
+    return juce::isPositiveAndBelow (index, (int) presets().size()) ? presets()[(size_t) index].name : juce::String();
+}
+
+void ClarityAudioProcessor::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) presets().size())) return;
+    currentPreset = index;
+    currentUserPreset.clear();
+    // start from defaults, then apply the preset; section switches and user preferences are kept
+    static const juce::StringArray keep { ParamID::bypass, ParamID::cleanOn, ParamID::enhanceOn, ParamID::motionOn,
+                                          ParamID::satOn, ParamID::stereoOn, ParamID::ioLink, ParamID::autoGain };
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            if (! keep.contains (rp->getParameterID()))
+                rp->setValueNotifyingHost (rp->getDefaultValue());
+    for (auto& [id, value] : presets()[(size_t) index].values)
+        if (auto* prm = apvts.getParameter (id))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+}
+
+// ---------------------------------------------------------------- user presets
+juce::File ClarityAudioProcessor::userPresetDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Clarity-XL Presets");
+}
+
+juce::StringArray ClarityAudioProcessor::userPresetNames() const
+{
+    juce::StringArray names;
+    for (const auto& f : userPresetDir().findChildFiles (juce::File::findFiles, false, "*.clxpreset"))
+        names.add (f.getFileNameWithoutExtension());
+    names.sortNatural();
+    return names;
+}
+
+static juce::String safePresetName (const juce::String& name)
+{
+    return juce::File::createLegalFileName (name.trim()).substring (0, 64);
+}
+
+bool ClarityAudioProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto clean = safePresetName (name);
+    if (clean.isEmpty()) return false;
+    auto dir = userPresetDir();
+    if (! dir.isDirectory() && ! dir.createDirectory()) return false;
+    auto state = apvts.copyState();
+    state.removeProperty ("uiWidth", nullptr);      // window size is not part of a sound
+    state.setProperty ("presetName", clean, nullptr);
+    auto xml = state.createXml();
+    if (xml == nullptr || ! xml->writeTo (dir.getChildFile (clean + ".clxpreset"))) return false;
+    currentUserPreset = clean;
+    return true;
+}
+
+bool ClarityAudioProcessor::loadUserPreset (const juce::String& name)
+{
+    auto xml = juce::XmlDocument::parse (userPresetDir().getChildFile (safePresetName (name) + ".clxpreset"));
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
+    auto tree = juce::ValueTree::fromXml (*xml);
+    // keep the window size and the global bypass of the running instance
+    if (apvts.state.hasProperty ("uiWidth")) tree.setProperty ("uiWidth", apvts.state.getProperty ("uiWidth"), nullptr);
+    const float byp = apvts.getRawParameterValue (ParamID::bypass)->load();
+    apvts.replaceState (tree);
+    if (auto* b = apvts.getParameter (ParamID::bypass)) b->setValueNotifyingHost (byp);
+    currentUserPreset = safePresetName (name);
+    return true;
+}
+
+bool ClarityAudioProcessor::deleteUserPreset (const juce::String& name)
+{
+    const bool ok = userPresetDir().getChildFile (safePresetName (name) + ".clxpreset").deleteFile();
+    if (ok && currentUserPreset == safePresetName (name)) currentUserPreset.clear();
+    return ok;
+}
+
+juce::String ClarityAudioProcessor::currentPresetName() const
+{
+    return currentUserPreset.isNotEmpty() ? currentUserPreset
+                                          : presets()[(size_t) juce::jlimit (0, (int) presets().size() - 1, currentPreset)].name;
+}
+
+// ---------------------------------------------------------------- state
+void ClarityAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();
+    state.setProperty ("preset", currentPreset, nullptr);
+    state.setProperty ("userPreset", currentUserPreset, nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void ClarityAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            auto tree = juce::ValueTree::fromXml (*xml);
+            currentPreset = (int) tree.getProperty ("preset", 0);
+            currentUserPreset = tree.getProperty ("userPreset", "").toString();
+            apvts.replaceState (tree);
+        }
+}
+
+juce::AudioProcessorEditor* ClarityAudioProcessor::createEditor() { return new ClarityEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new ClarityAudioProcessor(); }
