@@ -1,0 +1,107 @@
+#pragma once
+// Clarity-XL spectral engine
+// STFT (Hann, 75% overlap) with a linked stereo gain mask made of two parts:
+//  1) Artifact reduction: HPSS-style split (median over time = harmonic,
+//     median over frequency = percussive). Energy that is neither clearly
+//     harmonic nor clearly percussive (shimmer, "watery" codec residue) is
+//     attenuated, weighted by spectral flux ("Detail") and a band curve.
+//  2) Resonance suppression: bins standing out of a smoothed spectral
+//     envelope by more than a threshold are pulled down; persistent
+//     (stationary) peaks are treated more strongly.
+// Ideas inspired by Deshimmer (MIT, TheApeMachine); implementation is original.
+
+#include <juce_dsp/juce_dsp.h>
+#include <array>
+#include <atomic>
+#include <vector>
+
+namespace clarity
+{
+
+struct EngineParams
+{
+    float strength      = 1.0f;   // 0..2   artifact reduction amount
+    float detail        = 0.3f;   // 0..1   sensitivity to fast fluctuations
+    float attackMs      = 5.0f;
+    float releaseMs     = 150.0f;
+    float brightDb      = 0.0f;   // -6..+6 high-shelf compensation (>6 kHz)
+    float harmonicMargin   = 2.0f; // 1..5 HPSS margin
+    float percussiveMargin = 2.0f; // 1..5
+    float kneeDb        = 3.0f;   // 0..12 soft knee of reduction onset
+    float transient     = 0.5f;   // 0..1 protect broadband onsets
+    float resDepth      = 0.5f;   // 0..1
+    float resSelectivity= 0.5f;   // 0..1 (higher = only narrow peaks)
+    float resThresholdDb= 3.0f;   // 0..12
+    float rangeDb       = 12.0f;  // max reduction 3..24
+    float mix           = 1.0f;   // 0..1
+    float outputDb      = 0.0f;
+    bool  delta         = false;
+    bool  bypass        = false;
+    std::array<float, 4> nodeHz  { 100.0f, 400.0f, 3000.0f, 9000.0f };
+    std::array<float, 4> nodeAmt { -0.8f, -0.3f, 0.2f, 0.5f }; // -1..+1
+};
+
+// Visualisation snapshot, written by the audio thread, read by the GUI.
+struct DisplayData
+{
+    static constexpr int maxBins = 4097;
+    int numBins = 0;
+    double sampleRate = 44100.0;
+    std::array<float, maxBins> reductionDb {};  // positive = cut (dB)
+    std::array<float, maxBins> spectrumDb  {};  // input level (dB)
+};
+
+class SpectralEngine
+{
+public:
+    SpectralEngine();
+    // linear interpolation of the current reduction (dB, positive = cut) at a frequency
+    float reductionAt (float hz) const noexcept;
+
+    // orderOffset: -1 = half window (better timing), +1 = double window (finer frequency)
+    void prepare (double sampleRate, int maxBlockSize, int numChannels, int orderOffset = 0);
+    int  getFftSize() const noexcept { return fftSize; }
+    void reset();
+    int  getLatencySamples() const noexcept { return fftSize; }
+
+    // In-place processing; params are read once per block.
+    void process (float* const* channels, int numChannels, int numSamples, const EngineParams& p);
+
+    // GUI side
+    const DisplayData& getDisplay (int& version) const noexcept;
+    float getMaxReductionDb() const noexcept { return maxReductionDisplay.load(); }
+
+    static float bandWeight (float hz, const EngineParams& p) noexcept;
+
+private:
+    void processFrame (const EngineParams& p);
+    void computeGains (const EngineParams& p);
+
+    double sr = 44100.0;
+    int fftOrder = 11, fftSize = 2048, hop = 512, numBins = 1025;
+    int numCh = 2;
+
+    std::unique_ptr<juce::dsp::FFT> fft;
+    std::vector<float> window;
+
+    std::vector<std::vector<float>> inFifo, outFifo;
+    std::vector<std::vector<float>> fftBuf;          // per channel, 2*fftSize
+    int fifoPos = 0, hopCounter = 0;
+
+    // analysis state (linked stereo)
+    std::vector<float> mag, magDb, prevMagDb;
+    static constexpr int histLen = 9;
+    std::vector<std::vector<float>> magHist;         // [histLen][numBins]
+    int histPos = 0;
+    std::vector<float> harm, perc, envDb, persist, redSmooth, gains, binHz;
+    std::vector<float> prefix;                        // prefix sum helper
+    std::vector<float> scratch;
+
+    // display
+    DisplayData display[2];
+    std::atomic<int> displayIdx { 0 };
+    std::atomic<int> displayVersion { 0 };
+    std::atomic<float> maxReductionDisplay { 0.0f };
+};
+
+} // namespace clarity

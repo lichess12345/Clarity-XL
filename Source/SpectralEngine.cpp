@@ -1,0 +1,321 @@
+#include "SpectralEngine.h"
+#include <algorithm>
+#include <cmath>
+
+namespace clarity
+{
+
+static inline float dbToGain (float db) noexcept { return std::pow (10.0f, db * 0.05f); }
+static inline float clamp01 (float x) noexcept   { return std::min (1.0f, std::max (0.0f, x)); }
+
+static inline float smoothstep (float e0, float e1, float x) noexcept
+{
+    const float t = clamp01 ((x - e0) / (e1 - e0));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+SpectralEngine::SpectralEngine() { prepare (44100.0, 512, 2); }
+
+void SpectralEngine::prepare (double sampleRate, int /*maxBlockSize*/, int numChannels, int orderOffset)
+{
+    sr      = sampleRate > 0 ? sampleRate : 44100.0;
+    numCh   = std::max (1, numChannels);
+    fftOrder = (sr > 60000.0 ? 12 : 11) + std::clamp (orderOffset, -2, 1);   // base ~43 ms window at any rate
+    fftSize = 1 << fftOrder;
+    hop     = fftSize / 4;
+    numBins = fftSize / 2 + 1;
+
+    fft = std::make_unique<juce::dsp::FFT> (fftOrder);
+
+    window.resize ((size_t) fftSize);
+    for (int n = 0; n < fftSize; ++n)   // periodic Hann
+        window[(size_t) n] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) n / (float) fftSize);
+
+    inFifo.assign ((size_t) numCh, std::vector<float> ((size_t) fftSize, 0.0f));
+    outFifo.assign ((size_t) numCh, std::vector<float> ((size_t) fftSize, 0.0f));
+    fftBuf.assign ((size_t) numCh, std::vector<float> ((size_t) fftSize * 2, 0.0f));
+
+    const auto nb = (size_t) numBins;
+    mag.assign (nb, 0.0f);  magDb.assign (nb, -120.0f); prevMagDb.assign (nb, -120.0f);
+    magHist.assign ((size_t) histLen, std::vector<float> (nb, 0.0f));
+    harm.assign (nb, 0.0f); perc.assign (nb, 0.0f); envDb.assign (nb, -120.0f);
+    persist.assign (nb, 0.0f); redSmooth.assign (nb, 0.0f); gains.assign (nb, 1.0f);
+    prefix.assign (nb + 1, 0.0f); scratch.assign (64, 0.0f);
+    binHz.resize (nb);
+    for (size_t k = 0; k < nb; ++k)
+        binHz[k] = (float) ((double) k * sr / (double) fftSize);
+
+    for (auto& d : display) { d.numBins = numBins; d.sampleRate = sr; d.reductionDb.fill (0.0f); d.spectrumDb.fill (-120.0f); }
+    reset();
+}
+
+void SpectralEngine::reset()
+{
+    for (auto& v : inFifo)  std::fill (v.begin(), v.end(), 0.0f);
+    for (auto& v : outFifo) std::fill (v.begin(), v.end(), 0.0f);
+    for (auto& v : magHist) std::fill (v.begin(), v.end(), 0.0f);
+    std::fill (persist.begin(), persist.end(), 0.0f);
+    std::fill (redSmooth.begin(), redSmooth.end(), 0.0f);
+    std::fill (prevMagDb.begin(), prevMagDb.end(), -120.0f);
+    fifoPos = 0; hopCounter = 0; histPos = 0;
+}
+
+float SpectralEngine::bandWeight (float hz, const EngineParams& p) noexcept
+{
+    // Nodes sorted by frequency, amounts interpolated on a log2 axis.
+    std::array<std::pair<float, float>, 4> n;
+    for (int i = 0; i < 4; ++i) n[(size_t) i] = { std::log2 (std::max (20.0f, p.nodeHz[(size_t) i])), p.nodeAmt[(size_t) i] };
+    std::sort (n.begin(), n.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+
+    const float x = std::log2 (std::max (1.0f, hz));
+    float amt;
+    if (x <= n[0].first)      amt = n[0].second;
+    else if (x >= n[3].first) amt = n[3].second;
+    else
+    {
+        int i = 0;
+        while (i < 2 && x > n[(size_t) i + 1].first) ++i;
+        const float span = std::max (1e-4f, n[(size_t) i + 1].first - n[(size_t) i].first);
+        const float t = (x - n[(size_t) i].first) / span;
+        amt = n[(size_t) i].second + t * (n[(size_t) i + 1].second - n[(size_t) i].second);
+    }
+    const float lowRoll = smoothstep (25.0f, 45.0f, hz);   // never touch sub-bass
+    return std::clamp (1.0f + amt, 0.0f, 2.0f) * lowRoll;
+}
+
+void SpectralEngine::process (float* const* ch, int numChannels, int numSamples, const EngineParams& p)
+{
+    const int nc = std::min (numChannels, numCh);
+    const float outGain = dbToGain (p.outputDb);
+    const float mix = clamp01 (p.mix);
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        for (int c = 0; c < nc; ++c)
+        {
+            const float x   = ch[c][i];
+            const float dry = inFifo[(size_t) c][(size_t) fifoPos];   // delayed by fftSize
+            const float wet = outFifo[(size_t) c][(size_t) fifoPos];
+            outFifo[(size_t) c][(size_t) fifoPos] = 0.0f;
+            inFifo[(size_t) c][(size_t) fifoPos]  = x;
+
+            float y;
+            if (p.bypass)
+                y = dry;
+            else
+            {
+                const float mixed = dry + mix * (wet - dry);
+                y = (p.delta ? (dry - mixed) : mixed) * outGain;
+            }
+            ch[c][i] = y;
+        }
+
+        if (++fifoPos >= fftSize) fifoPos = 0;
+        if (++hopCounter >= hop)
+        {
+            hopCounter = 0;
+            processFrame (p);
+        }
+    }
+}
+
+void SpectralEngine::processFrame (const EngineParams& p)
+{
+    const float magNorm = 4.0f / (float) fftSize;  // full-scale sine -> ~0 dB
+
+    // Analysis
+    for (int c = 0; c < numCh; ++c)
+    {
+        auto& b = fftBuf[(size_t) c];
+        for (int n = 0; n < fftSize; ++n)
+            b[(size_t) n] = inFifo[(size_t) c][(size_t) ((fifoPos + n) % fftSize)] * window[(size_t) n];
+        std::fill (b.begin() + fftSize, b.end(), 0.0f);
+        fft->performRealOnlyForwardTransform (b.data(), true);
+    }
+
+    for (int k = 0; k < numBins; ++k)
+    {
+        float e = 0.0f;
+        for (int c = 0; c < numCh; ++c)
+        {
+            const float re = fftBuf[(size_t) c][(size_t) (2 * k)];
+            const float im = fftBuf[(size_t) c][(size_t) (2 * k + 1)];
+            e += re * re + im * im;
+        }
+        mag[(size_t) k]   = std::sqrt (e / (float) numCh) * magNorm;
+        magDb[(size_t) k] = 20.0f * std::log10 (mag[(size_t) k] + 1e-9f);
+    }
+
+    computeGains (p);
+
+    // Resynthesis
+    const float ola = 2.0f / 3.0f;   // Hann^2, 75% overlap
+    for (int c = 0; c < numCh; ++c)
+    {
+        auto& b = fftBuf[(size_t) c];
+        for (int k = 0; k < numBins; ++k)
+        {
+            b[(size_t) (2 * k)]     *= gains[(size_t) k];
+            b[(size_t) (2 * k + 1)] *= gains[(size_t) k];
+        }
+        fft->performRealOnlyInverseTransform (b.data());
+        auto& o = outFifo[(size_t) c];
+        for (int n = 0; n < fftSize; ++n)
+            o[(size_t) ((fifoPos + n) % fftSize)] += b[(size_t) n] * window[(size_t) n] * ola;
+    }
+}
+
+void SpectralEngine::computeGains (const EngineParams& p)
+{
+    const float hopSec = (float) hop / (float) sr;
+    const size_t nb = (size_t) numBins;
+
+    // --- harmonic estimate: median over time ---------------------------------
+    auto& hist = magHist[(size_t) histPos];
+    std::copy (mag.begin(), mag.end(), hist.begin());
+    histPos = (histPos + 1) % histLen;
+    for (size_t k = 0; k < nb; ++k)
+    {
+        for (int h = 0; h < histLen; ++h) scratch[(size_t) h] = magHist[(size_t) h][k];
+        std::nth_element (scratch.begin(), scratch.begin() + histLen / 2, scratch.begin() + histLen);
+        harm[k] = scratch[(size_t) histLen / 2];
+    }
+
+    // --- percussive estimate: median over frequency (+-8 bins) ----------------
+    constexpr int fr = 8;
+    for (int k = 0; k < numBins; ++k)
+    {
+        const int a = std::max (0, k - fr), b = std::min (numBins - 1, k + fr);
+        const int len = b - a + 1;
+        for (int j = 0; j < len; ++j) scratch[(size_t) j] = mag[(size_t) (a + j)];
+        std::nth_element (scratch.begin(), scratch.begin() + len / 2, scratch.begin() + len);
+        perc[(size_t) k] = scratch[(size_t) len / 2];
+    }
+
+    // --- smoothed spectral envelope for resonance detection -------------------
+    prefix[0] = 0.0f;
+    for (size_t k = 0; k < nb; ++k) prefix[k + 1] = prefix[k] + magDb[k];
+    const float widthFrac = 0.35f + (0.08f - 0.35f) * clamp01 (p.resSelectivity);
+    for (int k = 0; k < numBins; ++k)
+    {
+        const int w = std::max (3, (int) ((float) k * widthFrac));
+        const int a = std::max (0, k - w), b = std::min (numBins - 1, k + w);
+        envDb[(size_t) k] = (prefix[(size_t) b + 1] - prefix[(size_t) a]) / (float) (b - a + 1);
+    }
+
+    // --- broadband onset (transient protection) -------------------------------
+    float fluxSum = 0.0f; int fluxN = 0;
+    for (size_t k = 0; k < nb; ++k)
+        if (binHz[k] > 200.0f && magDb[k] > -80.0f) { fluxSum += std::max (0.0f, magDb[k] - prevMagDb[k]); ++fluxN; }
+    const float frameFlux = fluxN > 0 ? fluxSum / (float) fluxN : 0.0f;
+    const float onset = clamp01 ((frameFlux - 2.0f) / 6.0f) * clamp01 (p.transient);
+
+    // level gates relative to the loudest bin (quiet HF content of real masters sits far below -80 dBFS/bin)
+    float frameMax = -140.0f;
+    for (size_t k = 0; k < nb; ++k) frameMax = std::max (frameMax, magDb[k]);
+    const float artGate = std::max (-135.0f, frameMax - 105.0f);
+    const float resGate = std::max (-125.0f, frameMax - 90.0f);
+
+    const float mH2 = p.harmonicMargin * p.harmonicMargin;
+    const float mP2 = p.percussiveMargin * p.percussiveMargin;
+    const float persistCoef = std::exp (-hopSec / 1.5f);   // only long-standing peaks count as "stationary"
+    const float atk = std::exp (-hopSec / std::max (0.001f, p.attackMs * 0.001f));
+    const float rel = std::exp (-hopSec / std::max (0.005f, p.releaseMs * 0.001f));
+    const float knee = std::max (0.0f, p.kneeDb);
+    const float range = std::max (1.0f, p.rangeDb);
+
+    for (size_t k = 0; k < nb; ++k)
+    {
+        const float hz = binHz[k];
+        const float w  = bandWeight (hz, p);
+        float target = 0.0f;
+
+        if (magDb[k] > artGate && w > 0.0f)
+        {
+            // Artifact residual (neither clearly harmonic nor percussive)
+            const float H2 = harm[k] * harm[k], P2 = perc[k] * perc[k];
+            const float mh = H2 / (H2 + mH2 * P2 + 1e-20f);
+            const float mp = P2 / (P2 + mP2 * H2 + 1e-20f);
+            const float resid = clamp01 (1.0f - mh - mp);
+            // fluctuation: frame-to-frame change and deviation from the time median (catches slow "watery" movement)
+            const float harmDb = 20.0f * std::log10 (harm[k] + 1e-9f);
+            const float fl = std::max (clamp01 (std::abs (magDb[k] - prevMagDb[k]) / 9.0f),
+                                       clamp01 (std::abs (magDb[k] - harmDb) / 9.0f));
+            // Stationary residual (steady noise, reverb tails) is treated gently;
+            // fluctuating residual (shimmer, "watery" codec hash) strongly.
+            // Spikiness: shimmer "birdies" are narrow peaks above the local
+            // frequency median; dense noise (cymbals, breath, reverb) is not.
+            const float percDb = 20.0f * std::log10 (perc[k] + 1e-9f);
+            // above ~4 kHz AI/codec shimmer is dense hash, not only narrow birdies -> spikiness matters less there
+            const float hf  = smoothstep (3000.0f, 8000.0f, hz);
+            const float spk = clamp01 ((magDb[k] - percDb - 2.0f) / 8.0f) * (1.0f - 0.7f * hf) + 0.7f * hf;
+            const float stationaryPart = 0.35f * (1.0f - p.detail) * (0.3f + 0.7f * spk);
+            const float movingPart     = (0.4f + 1.6f * p.detail) * fl * (0.2f + 0.8f * spk);
+            const float score = clamp01 (resid * (stationaryPart + movingPart));
+            float art = std::min (range, score * p.strength * range * 0.6f) * (1.0f - onset);
+
+            // Resonance excess above the local envelope
+            const float excess = magDb[k] - envDb[k] - p.resThresholdDb;
+            persist[k] = persist[k] * persistCoef + (1.0f - persistCoef) * (excess > 0.0f ? 1.0f : 0.0f);
+            float res = 0.0f;
+            if (excess > 0.0f && magDb[k] > resGate)
+                res = std::min (range * 0.75f, p.resDepth * excess * (0.2f + 0.8f * persist[k]) * 1.5f);
+
+            target = (art + res) * w;
+            // soft knee
+            if (knee > 0.0f)
+                target = target < knee ? (target * target) / (2.0f * knee) : target - 0.5f * knee;
+            target = std::min (target, range);
+        }
+        else
+        {
+            persist[k] *= persistCoef;
+        }
+
+        const float coef = target > redSmooth[k] ? atk : rel;
+        redSmooth[k] = target + coef * (redSmooth[k] - target);
+    }
+
+    // Light smoothing across frequency, then gains (+ brightness shelf)
+    auto& disp = display[1 - displayIdx.load (std::memory_order_relaxed)];
+    float maxRed = 0.0f;
+    for (int k = 0; k < numBins; ++k)
+    {
+        const float r0 = redSmooth[(size_t) std::max (0, k - 1)];
+        const float r2 = redSmooth[(size_t) std::min (numBins - 1, k + 1)];
+        const float r  = 0.25f * r0 + 0.5f * redSmooth[(size_t) k] + 0.25f * r2;
+        const float shelf = p.brightDb * smoothstep (4000.0f, 10000.0f, binHz[(size_t) k]);
+        gains[(size_t) k] = dbToGain (shelf - r);
+        maxRed = std::max (maxRed, r);
+        if (k < DisplayData::maxBins)
+        {
+            disp.reductionDb[(size_t) k] = r - shelf;
+            disp.spectrumDb[(size_t) k]  = magDb[(size_t) k];
+        }
+    }
+    disp.numBins = std::min (numBins, DisplayData::maxBins);
+    disp.sampleRate = sr;
+    displayIdx.store (1 - displayIdx.load (std::memory_order_relaxed), std::memory_order_release);
+    displayVersion.fetch_add (1, std::memory_order_release);
+    maxReductionDisplay.store (maxRed);
+
+    std::copy (magDb.begin(), magDb.end(), prevMagDb.begin());
+}
+
+float SpectralEngine::reductionAt (float hz) const noexcept
+{
+    const auto& d = display[displayIdx.load (std::memory_order_acquire)];
+    if (d.numBins < 2) return 0.0f;
+    const float pos = hz / (float) (d.sampleRate * 0.5) * (float) (d.numBins - 1);
+    const int i0 = std::clamp ((int) pos, 0, d.numBins - 2);
+    const float t = std::clamp (pos - (float) i0, 0.0f, 1.0f);
+    return d.reductionDb[(size_t) i0] + t * (d.reductionDb[(size_t) i0 + 1] - d.reductionDb[(size_t) i0]);
+}
+
+const DisplayData& SpectralEngine::getDisplay (int& version) const noexcept
+{
+    version = displayVersion.load (std::memory_order_acquire);
+    return display[displayIdx.load (std::memory_order_acquire)];
+}
+
+} // namespace clarity
