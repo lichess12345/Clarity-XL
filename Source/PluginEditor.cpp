@@ -1268,6 +1268,7 @@ void AnalyzerView::timerCallback()
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) std::clamp (now - lastTime, 0.005, 0.2) : 1.0f / 30.0f;
     lastTime = now;
+
     settings.fftOrder = 12 + blockBox.getSelectedItemIndex();
     const float sm[4] = { 0.0f, 1.0f / 12.0f, 1.0f / 6.0f, 1.0f / 3.0f };
     settings.smoothOct = sm[std::clamp (smoothBox.getSelectedItemIndex(), 0, 3)];
