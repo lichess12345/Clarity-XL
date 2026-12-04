@@ -1,0 +1,141 @@
+// Renders the editor to PNG with live audio (headless check of layout)
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <random>
+
+static int procTest()
+{
+    const double sr = 48000; const int bs = 480; int fails = 0;
+    auto run = [&] (std::function<void (ClarityAudioProcessor&)> setup, double f, std::vector<float>& out, int& lat) {
+        ClarityAudioProcessor proc; proc.setPlayConfigDetails (2, 2, sr, bs); proc.prepareToPlay (sr, bs); setup (proc);
+        lat = proc.getLatencySamples(); juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; out.clear();
+        for (int b = 0; b < 400; ++b) { for (int i = 0; i < bs; ++i) { float x = (float) (0.25 * std::sin (2 * M_PI * f * (b * bs + i) / sr)); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+            proc.processBlock (buf, midi); for (int i = 0; i < bs; ++i) out.push_back (buf.getSample (0, i)); } };
+    auto setP = [] (ClarityAudioProcessor& p, const char* id, float v) { auto* prm = p.apvts.getParameter (id); prm->setValueNotifyingHost (prm->convertTo0to1 (v)); };
+    auto errVsDelayed = [&] (const std::vector<float>& o, int lat, double f) { double e = 0; for (size_t i = (size_t) lat + 20000; i < o.size(); ++i) e = std::max (e, std::abs (o[i] - 0.25 * std::sin (2 * M_PI * f * (double) (i - (size_t) lat) / sr))); return e; };
+    auto level = [&] (const std::vector<float>& o, double f) { double c = 0, s2 = 0; size_t n0 = o.size() / 2; for (size_t i = n0; i < o.size(); ++i) { c += o[i] * std::cos (2 * M_PI * f * i / sr); s2 += o[i] * std::sin (2 * M_PI * f * i / sr); } return 20 * std::log10 (std::sqrt (c * c + s2 * s2) / (o.size() - n0) * 2); };
+    std::vector<float> o; int lat = 0;
+    run ([&] (auto& p) { setP (p, ParamID::bypass, 1); }, 1000, o, lat);
+    double e = errVsDelayed (o, lat, 1000); std::printf ("bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, e < 1e-6 ? "OK" : "FAIL"); fails += e < 1e-6 ? 0 : 1;
+    for (int mode : { 0, 1 })
+    {
+        double worst = 0;
+        for (double f : { 80.0, 500.0, 1900.0, 2100.0, 6000.0, 12000.0 }) {
+            run ([&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::resolution, (float) mode); }, f, o, lat);
+            worst = std::max (worst, std::abs (level (o, f) - 20 * std::log10 (0.25))); }
+        std::printf ("%s neutral: latency %d, max level deviation %.3f dB %s\n", mode ? "multi   " : "standard", lat, worst, worst < 0.05 ? "OK" : "FAIL"); fails += worst < 0.05 ? 0 : 1;
+    }
+    run ([&] (auto& p) { setP (p, ParamID::cleanOn, 0); setP (p, ParamID::enhanceOn, 0); }, 700, o, lat);
+    e = errVsDelayed (o, lat, 700); std::printf ("clean+enhance off: max err %.2e %s\n", e, e < 2e-3 ? "OK" : "FAIL"); fails += e < 2e-3 ? 0 : 1;
+    for (int ag : { 0, 1 }) {   // shaper adds +~6 dB; auto gain must bring the output back to the input level
+        run ([&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0);
+                             setP (p, ParamID::sp (1, "On").toRawUTF8(), 1); setP (p, ParamID::sp (1, "Curve").toRawUTF8(), 0);
+                             setP (p, ParamID::sp (1, "Out").toRawUTF8(), 6); setP (p, ParamID::autoGain, (float) ag); }, 1000, o, lat);
+        const double d = level (o, 1000) - 20 * std::log10 (0.25); const bool ok = ag ? std::abs (d) < 0.3 : std::abs (d - 6.0) < 0.3;
+        std::printf ("shaper +6 dB, auto gain %s: output change %+.2f dB %s\n", ag ? "on " : "off", d, ok ? "OK" : "FAIL"); fails += ok ? 0 : 1; }
+    run ([&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::monoAll, 1); }, 500, o, lat);
+    { const double d = level (o, 500) - 20 * std::log10 (0.25); std::printf ("mono switch on mono input: %+.3f dB %s\n", d, std::abs (d) < 0.05 ? "OK" : "FAIL"); fails += std::abs (d) < 0.05 ? 0 : 1; }
+    {   // M/S EQ: side low cut 200 Hz removes side bass at 60 Hz, mid untouched
+        auto runLR = [&] (std::function<void (ClarityAudioProcessor&)> setup, double f, bool sideOnly) {
+            ClarityAudioProcessor proc; proc.setPlayConfigDetails (2, 2, sr, bs); proc.prepareToPlay (sr, bs); setup (proc);
+            juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; std::vector<float> L, R;
+            for (int b = 0; b < 400; ++b) { for (int i = 0; i < bs; ++i) { float x = (float) (0.25 * std::sin (2 * M_PI * f * (b * bs + i) / sr)); buf.setSample (0, i, x); buf.setSample (1, i, sideOnly ? -x : x); }
+                proc.processBlock (buf, midi); for (int i = 0; i < bs; ++i) { L.push_back (buf.getSample (0, i)); R.push_back (buf.getSample (1, i)); } }
+            return std::make_pair (L, R); };
+        auto cut = [&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0); setP (p, ParamID::eq (1, "HpOn").toRawUTF8(), 1); setP (p, ParamID::eq (1, "LowCut").toRawUTF8(), 200.0f); };
+        const double side = level (runLR (cut, 60, true).first, 60) - 20 * std::log10 (0.25);
+        const double mid  = level (runLR (cut, 60, false).first, 60) - 20 * std::log10 (0.25);
+        const bool ok = side < -30 && std::abs (mid) < 0.1;
+        std::printf ("side low cut 200 Hz @60 Hz: side %.1f dB, mid %+.2f dB %s\n", side, mid, ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
+        auto vol = [&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0); setP (p, ParamID::sideVol, -6.0f); };
+        const double sv = level (runLR (vol, 1000, true).first, 1000) - 20 * std::log10 (0.25);
+        std::printf ("side volume -6 dB: %+.2f dB %s\n", sv, std::abs (sv + 6) < 0.1 ? "OK" : "FAIL"); fails += std::abs (sv + 6) < 0.1 ? 0 : 1;
+        auto air = [&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0);
+                                    setP (p, ParamID::airBand, 15.0f); setP (p, ParamID::airBandHz, 5); };
+        const double a15 = level (runLR (air, 15000, false).first, 15000) - 20 * std::log10 (0.25);
+        const double a1k = level (runLR (air, 1000, false).first, 1000) - 20 * std::log10 (0.25);
+        std::printf ("air band 40 kHz +15 dB: 15 kHz %+.1f dB, 1 kHz %+.2f dB %s\n", a15, a1k, (a15 > 1.5 && std::abs (a1k) < 0.5) ? "OK" : "FAIL"); fails += (a15 > 1.5 && std::abs (a1k) < 0.5) ? 0 : 1;
+        auto off = [&] (auto& p) { vol (p); setP (p, ParamID::stereoOn, 0); };
+        const double so = level (runLR (off, 1000, true).first, 1000) - 20 * std::log10 (0.25);
+        std::printf ("stereo section off (side vol -6 ignored): %+.2f dB %s\n", so, std::abs (so) < 0.05 ? "OK" : "FAIL"); fails += std::abs (so) < 0.05 ? 0 : 1;
+    }
+    {   // user preset round trip: save, change, reload, switch factory preset, reload again
+        ClarityAudioProcessor p;
+        setP (p, ParamID::sideVol, -7.0f); setP (p, ParamID::sp (2, "On").toRawUTF8(), 1);
+        const bool saved = p.saveUserPreset ("zz test preset");
+        setP (p, ParamID::sideVol, 3.0f); p.setCurrentProgram (1);
+        const bool loaded = p.loadUserPreset ("zz test preset");
+        const float sv = p.apvts.getRawParameterValue (ParamID::sideVol)->load();
+        const float on = p.apvts.getRawParameterValue (ParamID::sp (2, "On"))->load();
+        const bool listed = p.userPresetNames().contains ("zz test preset");
+        const bool named = p.currentPresetName() == "zz test preset";
+        juce::MemoryBlock mb; p.getStateInformation (mb); ClarityAudioProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        const bool restored = q.currentPresetName() == "zz test preset";
+        p.setCurrentProgram (2); const bool fac = p.currentPresetName() == p.getProgramName (2);
+        const bool del = p.deleteUserPreset ("zz test preset") && ! p.userPresetNames().contains ("zz test preset");
+        const bool ok = saved && loaded && std::abs (sv + 7) < 0.01 && on > 0.5f && listed && named && restored && fac && del;
+        std::printf ("user preset save/load/delete: saved %d loaded %d sideVol %.1f on %.0f listed %d name %d host-restore %d factory %d delete %d %s\n",
+                     saved, loaded, sv, on, listed, named, restored, fac, del, ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
+    }
+    std::printf (fails ? "PROCESSOR TESTS FAILED\n" : "PROCESSOR TESTS PASSED\n");
+    return fails;
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String (argv[1]) == "--proctest") return procTest();
+    if (argc > 1 && juce::String (argv[1]) == "--bench")
+    {
+        ClarityAudioProcessor proc; const double sr = 48000; const int bs = 256;
+        proc.setPlayConfigDetails (2, 2, sr, bs); proc.prepareToPlay (sr, bs);
+        if (argc > 2) proc.setCurrentProgram (juce::String (argv[2]).getIntValue());
+        juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; juce::Random r;
+        const int blocks = (int) (10 * sr / bs);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int b = 0; b < blocks; ++b) { for (int c = 0; c < 2; ++c) for (int i = 0; i < bs; ++i) buf.setSample (c, i, r.nextFloat() * 0.2f - 0.1f); proc.processBlock (buf, midi); }
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("10 s audio processed in %.0f ms -> %.1f %% of one core\n", ms, ms / 100.0);
+        return 0;
+    }
+    ClarityAudioProcessor proc;
+    const double sr = 48000; const int bs = 512;
+    proc.setPlayConfigDetails (2, 2, sr, bs);
+    proc.prepareToPlay (sr, bs);
+    if (argc > 2) proc.setCurrentProgram (juce::String (argv[2]).getIntValue());
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi;
+    std::mt19937 rng (3); std::normal_distribution<float> nd (0, 1);
+    double t = 0;
+    for (int blk = 0; blk < 200; ++blk)
+    {
+        for (int i = 0; i < bs; ++i, t += 1.0 / sr)
+        {
+            float s = 0.12f * (float) std::sin (2 * M_PI * 220 * t) + 0.08f * (float) std::sin (2 * M_PI * 330 * t)
+                    + 0.04f * (float) std::sin (2 * M_PI * 3150 * t)
+                    + 0.03f * nd (rng) * (float) (0.5 + 0.5 * std::sin (2 * M_PI * 11 * t)) * (float) std::sin (2 * M_PI * 8000 * t)
+                    + 0.01f * nd (rng);
+            buf.setSample (0, i, s); buf.setSample (1, i, s);
+        }
+        proc.processBlock (buf, midi);
+        if (blk % 6 == 0) juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
+    }
+    if (argc > 3)
+    {
+        std::function<juce::Component* (juce::Component*, const juce::String&)> find = [&] (juce::Component* c, const juce::String& id) -> juce::Component* {
+            if (c->getComponentID() == id) return c;
+            for (auto* ch : c->getChildren()) if (auto* r = find (ch, id)) return r;
+            return nullptr; };
+        if (auto* b = dynamic_cast<juce::Button*> (find (ed.get(), argv[3]))) b->triggerClick();
+    }
+    if (argc > 4) ed->setSize (juce::String (argv[4]).getIntValue(), juce::roundToInt (juce::String (argv[4]).getIntValue() * 740.0f / 1060.0f));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    juce::File out (argc > 1 ? argv[1] : "/tmp/clarity.png");
+    out.deleteFile();
+    juce::FileOutputStream os (out);
+    juce::PNGImageFormat().writeImageToStream (img, os);
+    std::printf ("wrote %s %dx%d\n", out.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
+    ed.reset();
+    return 0;
+}
