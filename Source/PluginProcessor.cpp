@@ -58,7 +58,7 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     add (ParamID::air,      "Air",        { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
     add (ParamID::airBand,  "Air Band",   { 0.0f, 15.0f, 0.1f }, 0.0f, db);
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::airBandHz, 1 }, "Air Band Freq",
-                 StringArray { "2.5 kHz", "5 kHz", "10 kHz", "15 kHz", "20 kHz", "40 kHz" }, 3));
+                 StringArray { "2.5 kHz", "5 kHz", "10 kHz", "15 kHz", "20 kHz", "40 kHz" }, 2));   // 10 kHz: clearly audible
     // stereo (analyzer tab): bass mono below / width above
     add (ParamID::monoAmt, "Mono Below", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
     add (ParamID::monoHz,  "Mono Freq",  { 20.0f, 300.0f, 1.0f, 0.5f }, 120.0f, hz);

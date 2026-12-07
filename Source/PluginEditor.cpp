@@ -415,12 +415,18 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
                                 "Even the 40 kHz setting lifts the audible top end through its wide transition.");
     eAirBandHz.slider.setTooltip ("Air corner: 2.5 / 5 / 10 / 15 / 20 / 40 kHz (like Maag EQ4 / Luftikus). Clearly audible: 10-20 kHz. "
                                   "40 kHz is very subtle (most of the boost is above hearing). Air Regen starts here too.");
-    eSub.slider.setTooltip ("Synthesizes a sub-octave below the bass");
-    eLow.slider.setTooltip ("Adds harmonics to the low band (<200 Hz): warmth / audibility of bass");
-    eMid.slider.setTooltip ("Adds harmonics to the mid band (200 Hz - 4 kHz): body / presence");
-    eHigh.slider.setTooltip ("Adds harmonics to the high band (>4 kHz): sheen");
-    eAir.slider.setTooltip ("Air Regen = bandwidth extension: rebuilds the top octave that MP3/AI codecs cut off. "
-                            "It takes the 3-8 kHz content, creates its upper harmonics and adds only what lies above AIR FREQ.");
+    eSub.slider.setTooltip ("Sub: adds a new bass note one octave below your bass (up to SUB NOTE). "
+                            "Fills thin bass on big speakers. Start around 20-40 %.");
+    eLow.slider.setTooltip ("Low Harm (bass, below 200 Hz): adds overtones of the bass, so it stays audible on "
+                            "small speakers and phones. Only the overtones are added, the bass itself is untouched.");
+    eMid.slider.setTooltip ("Mid Harm (voices and instruments, 200 Hz - 4 kHz): adds soft overtones like light tape or "
+                            "tube saturation - more body and presence, vocals come forward. Only the overtones are added, "
+                            "the original stays as it is. Start around 10-30 %.");
+    eHigh.slider.setTooltip ("High Harm (above 4 kHz): adds overtones to hi-hats, cymbals and sibilants - more sparkle. "
+                             "Go easy on harsh material.");
+    eAir.slider.setTooltip ("Air Regen: rebuilds the top end that MP3/AI codecs cut off. It creates the overtones of the "
+                            "content around half of AIR FREQ and adds only what lies above AIR FREQ. "
+                            "100 % = a natural continuation of the spectrum. Pairs well with AIR BAND.");
 
 
     setupBar (harmonic, ParamID::harmonic, "HPSS Harmonic");

@@ -51,6 +51,10 @@ void Enhancer::reset()
     }
 }
 
+// Air Regen level: at 100 % the rebuilt top octave sits about 8 dB below the 8-16 kHz band of the
+// input, i.e. a natural continuation of the spectrum (was 1.2 = about -19 dB, barely audible).
+static constexpr float kAirGain = 3.0f;
+
 // Asymmetric soft saturation (odd + even harmonics), unity gain for small signals.
 // Returns only the generated harmonics: odd (tanh) + even (squared, DC removed later by HPF).
 static inline float harmonics (float x, float drive) noexcept
@@ -74,6 +78,8 @@ void Enhancer::process (float* const* ch, int numChannels, int numSamples, const
             const float af = std::min (p.airFreq, (float) sr * 0.45f);
             c.airHP1.setCutoffFrequency (af);
             c.airHP2.setCutoffFrequency (af);
+            // the rectifier doubles the frequency: take the source from half of the start frequency
+            c.airBand.setCutoffFrequency (std::clamp (0.5f * af, 3000.0f, 9000.0f));
         }
         lastSubFreq = p.subFreq; lastAirFreq = p.airFreq;
     }
@@ -123,7 +129,7 @@ void Enhancer::process (float* const* ch, int numChannels, int numSamples, const
                 const float r = std::abs (b);
                 st.airDc += 0.001f * (r - st.airDc);
                 const float h = st.airHP2.processSample (0, st.airHP1.processSample (0, r - st.airDc));
-                add += h * p.air * 1.2f;
+                add += h * p.air * kAirGain;
             }
 
             float y = x + add;

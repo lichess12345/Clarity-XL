@@ -3,7 +3,8 @@
 //  - Sub:   octave-down synthesis from the low band (flip-flop divider, envelope following)
 //  - Low / Mid / High harmonics: 3-band exciter (Linkwitz-Riley split, per-band saturation,
 //           only the generated harmonics are added back, parallel)
-//  - Air:   bandwidth extension - even harmonics generated from 3-8 kHz, high-passed into 10 kHz+
+//  - Air:   bandwidth extension - even harmonics generated around half of the start frequency,
+//           high-passed at the start frequency (AIR FREQ), level matched to a natural spectrum
 // Zero latency; runs after the spectral engine.
 
 #include <juce_dsp/juce_dsp.h>

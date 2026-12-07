@@ -186,6 +186,57 @@ int main()
                      n0, n1, f0, f1, (n0 > 2.0f && n1 < 0.5f * n0 && f1 > 0.7f * f0 && f0 > 2.0f && outDefault == outZero) ? "OK" : "FAIL");
         fails += (n0 > 2.0f && n1 < 0.5f * n0 && f1 > 0.7f * f0 && f0 > 2.0f && outDefault == outZero) ? 0 : 1;
     }
+    // 5) Diagnosis: reduction per frequency band on an AI-like master: chord with overtones, drum hits,
+    //    and dense "watery" hash 4-16 kHz (noise in narrow sub-bands, each with its own fast random AM)
+    {
+        std::vector<float> m (N, 0.0f);
+        std::mt19937 r3 (9);
+        std::normal_distribution<float> g (0.0f, 1.0f);
+        std::uniform_real_distribution<double> u01 (0.0, 1.0);
+        const int nSub = 24;
+        std::vector<double> fc (nSub), lp1 (nSub, 0.0), lp2 (nSub, 0.0), amT (nSub, 0.5), amS (nSub, 0.5);
+        for (int j = 0; j < nSub; ++j) fc[(size_t) j] = 4000.0 * std::pow (4.0, (double) j / (nSub - 1));   // 4..16 kHz
+        const double lc = std::exp (-2 * M_PI * 150.0 / sr), amc = std::exp (-1.0 / (0.004 * sr));
+        for (size_t i = 0; i < N; ++i)
+        {
+            const double t = (double) i / sr;
+            double s = 0.0;
+            for (int h = 1; h <= 16; ++h)   // chord with a natural overtone slope
+                for (double f0 : { 220.0, 277.2, 329.6 })
+                    if (f0 * h < 16000.0) s += 0.08 / h * std::sin (2 * M_PI * f0 * h * t + h);
+            if (i % 12000 < 300) s += 0.3 * g (r3) * std::exp (-(double) (i % 12000) / 60.0);   // drums
+            for (int j = 0; j < nSub; ++j)
+            {
+                if (i % 480 == 0) amT[(size_t) j] = u01 (r3);                                    // new random level every 10 ms
+                amS[(size_t) j] = amT[(size_t) j] + amc * (amS[(size_t) j] - amT[(size_t) j]);
+                lp1[(size_t) j] = lc * lp1[(size_t) j] + (1 - lc) * g (r3); lp2[(size_t) j] = lc * lp2[(size_t) j] + (1 - lc) * lp1[(size_t) j];
+                s += 0.06 * amS[(size_t) j] * lp2[(size_t) j] * std::sin (2 * M_PI * fc[(size_t) j] * t);
+            }
+            m[i] = (float) s;
+        }
+        SpectralEngine e; e.prepare (sr, 512, 2);
+        EngineParams p;
+        auto L = m, R = m;
+        const double edges[] = { 1000, 2000, 4000, 6000, 8000, 11000, 16000 };
+        double sum[6] = {}; int frames = 0;
+        for (size_t pos = 0; pos < L.size(); pos += 480)
+        {
+            const int n = (int) std::min<size_t> (480, L.size() - pos);
+            float* ch[2] = { L.data() + pos, R.data() + pos };
+            e.process (ch, 2, n, p);
+            if (pos < N / 4) continue;
+            for (int b = 0; b < 6; ++b)
+            {
+                double a = 0; int k = 0;
+                for (double f = edges[b]; f < edges[b + 1]; f += 50.0) { a += e.reductionAt ((float) f); ++k; }
+                sum[b] += a / k;
+            }
+            ++frames;
+        }
+        std::printf ("[5] default CLEAN, mean reduction by band:");
+        for (int b = 0; b < 6; ++b) std::printf ("  %.0f-%.0fk %.1f dB", edges[b] / 1000, edges[b + 1] / 1000, sum[b] / frames);
+        std::printf ("\n");
+    }
     std::printf (fails == 0 ? "ALL TESTS PASSED\n" : "%d TEST(S) FAILED\n", fails);
     return fails;
 }

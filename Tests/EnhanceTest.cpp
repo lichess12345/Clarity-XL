@@ -18,6 +18,27 @@ int main() {
     { EnhanceParams p; p.lowHarm=1; auto v=run(80,p); double h2=tone(v,160,sr),h3=tone(v,240,sr); std::printf("lowHarm: 2nd %.1f 3rd %.1f dB %s\n",h2,h3,(h2>-50||h3>-50)?"OK":"FAIL"); fails+=(h2>-50||h3>-50)?0:1; }
     { EnhanceParams p; p.midHarm=1; auto v=run(1000,p); double h2=tone(v,2000,sr),h3=tone(v,3000,sr); std::printf("midHarm: 2nd %.1f 3rd %.1f dB\n",h2,h3); }
     { EnhanceParams p; p.air=1; p.airFreq=9000; auto v=run(5000,p); double a=tone(v,10000,sr); std::printf("air: 10k from 5k tone %.1f dB %s\n",a,a>-45?"OK":"FAIL"); fails+=a>-45?0:1; }
+    {   // Diagnosis: Air Regen on a "codec" signal (pink-ish noise low-passed at 16 kHz, -20 dBFS):
+        // energy added above 16 kHz and in 10-16 kHz, relative to the 8-16 kHz band of the input
+        auto bandDb = [&] (const std::vector<float>& v, double lo, double hi) {
+            double e = 0; for (double f = lo; f < hi; f += 125.0) e += std::pow (10.0, tone (v, f, sr) / 10.0); return 10 * std::log10 (e + 1e-30); };
+        std::vector<float> src ((size_t) sr * 2);
+        {   // sum of sines 200 Hz..16 kHz, -3 dB/oct, random phases (deterministic)
+            unsigned ph = 1; for (double f = 250.0; f < 16000.0; f += 125.0) { ph = ph * 1103515245u + 12345u; const double a = 0.02 / std::sqrt (f / 250.0), phi = (ph >> 8) * 1e-6;
+                for (size_t i = 0; i < src.size(); ++i) src[i] += (float) (a * std::sin (2 * M_PI * f * i / sr + phi)); } }
+        const double ref = bandDb (src, 8000, 16000);
+        for (float airHz : { 15000.0f, 10000.0f })
+        {
+            EnhanceParams p; p.air = 1.0f; p.airFreq = airHz; Enhancer e; e.prepare (sr, 512, 1); auto v = src;
+            for (size_t pos = 0; pos < v.size(); pos += 512) { float* ch[1] = { v.data() + pos }; e.process (ch, 1, (int) std::min<size_t> (512, v.size() - pos), p); }
+            std::vector<float> d (v.size()); for (size_t i = 0; i < v.size(); ++i) d[i] = v[i] - src[i];
+            const double top = bandDb (d, 16000, 20000) - ref;
+            // a natural spectrum has its 16-20 kHz band roughly 6-12 dB below 8-16 kHz (was -18.6 dB: barely audible)
+            std::printf ("air regen 100 %%, start %.0f kHz: added 16-20k %.1f dB, 10-16k %.1f dB (rel. input 8-16k) %s\n", airHz / 1000.0, top,
+                         bandDb (d, 10000, 16000) - ref, (top > -10.0 && top < -2.0) ? "OK" : "FAIL");
+            fails += (top > -10.0 && top < -2.0) ? 0 : 1;
+        }
+    }
     // ---- BandSplitter: every mode sums back to the (delayed / allpassed) input --------
     const char* mn[4] = { "MinPhase", "Analog", "Mixed", "Linear" };
     for (int mode = 0; mode < 4; ++mode) {
