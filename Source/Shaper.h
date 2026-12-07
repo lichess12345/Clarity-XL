@@ -2,8 +2,12 @@
 // Clarity-XL tri-band Shaper: waveshaper / saturator / clipper per band + output clipper.
 //  Per band (individually switchable): curve, drive, ceiling, sym/asym, 2nd & 3rd harmonic
 //  generators, mix, output.
-//  Anti-aliasing: oversampled (linear-phase FIR half-band chain) PLUS first-order
-//  antiderivative anti-aliasing (ADAA) on every static curve.
+//  Anti-aliasing: oversampled (linear-phase FIR half-band chain) PLUS second-order
+//  antiderivative anti-aliasing (ADAA, Bilbao et al. 2017) on the *nonlinear residual* of every
+//  curve: f(x) = x + r(x). The linear part is passed with the exact one-sample delay of ADAA2, so an
+//  active band below its ceiling stays perfectly flat; only the generated harmonics (where aliasing
+//  comes from) go through the ADAA low-pass. Every band path - shaped, linear or off - is delayed by
+//  exactly one sample at the lane rate, and each lane pads this to one base-rate sample.
 //  DC: whatever DC a band creates (asym, bias, even harmonics) is removed from the
 //  *difference* signal only, so the original band is never phase-shifted by a DC filter.
 
@@ -19,6 +23,14 @@ namespace clarity
 {
 
 enum class Curve { Linear = 0, SoftClip, HardClip, Tanh, SineFold, TriFold };
+
+// Antiderivatives of the normalised curves for ADAA (double precision, F1(0) = F2(0) = 0)
+namespace adaa
+{
+double F1 (Curve c, double x) noexcept;
+double F2 (Curve c, double x) noexcept;
+double li2Negative (double z) noexcept;   // dilogarithm for z in [-1, 0]
+}
 
 struct ShapeBand
 {
@@ -67,10 +79,16 @@ public:
     // look-ahead suggestion (ms) from the measured rise time of peaks hitting the ceiling
     float getSuggestedLookMs() const noexcept { return suggestMs.load(); }
     static float curve (Curve c, float x) noexcept;
-    static float antiderivative (Curve c, float x) noexcept;
 
 private:
-    struct BandState { float v1 = 0, A1 = 0, env = 0, dcX = 0, dcY = 0; };
+    struct BandState
+    {
+        double x1 = 0, x2 = 0;      // ADAA2 history (drive + bias applied)
+        double r2x1 = 0, d12 = 0;   // R2(x1) and the first divided difference D(x1, x2)
+        bool primed = false;        // history valid (false after the band was off)
+        float sPrev = 0;            // input one sample back (the delayed dry/linear path)
+        float env = 0, dcX = 0, dcY = 0;
+    };
     struct Limiter   // linked look-ahead gain (min-hold + box average), constant latency = maxW
     {
         int maxW = 1, W = 1, pos = 0;
@@ -87,13 +105,14 @@ private:
     {
         std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 3> os;
         DelayLine pad;
+        DelayLine align;   // (2^lane - 1) lane samples: ADAA2's one lane sample + this = one base sample
         Limiter lim;
         int latency = 0;
         double rate = 48000.0;
     };
     void outputStage (float* const* ch, int nc, int n, Limiter& lim, const ShaperParams& p, double rate) noexcept;
     void processChunk (float* const* ch, int nc, int off, int n, const ShaperParams& p, int lane);
-    void shapeBand (float* x, int n, BandState& st, const ShapeBand& b, double rate) noexcept;
+    void shapeBand (float* x, int n, BandState& st, const ShapeBand& b, bool on, double rate) noexcept;
 
     BandSplitter split;
     std::array<Lane, numLanes> lanes;

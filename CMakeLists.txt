@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ClarityXL VERSION 1.0.0 LANGUAGES C CXX)
+project(ClarityXL VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -95,7 +95,7 @@ if(CLARITY_BUILD_TESTS)
     target_include_directories(ClaritySnapshot PRIVATE Source)
     target_compile_definitions(ClaritySnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0
-        JucePlugin_VersionString="1.0.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_VersionString="1.1.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(ClaritySnapshot PRIVATE juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
 endif()

@@ -7,7 +7,7 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► CharacterChain ─�
   │                                              │                                (FIR, M/S)
   └─► dryTotal delay (bit-exact bypass) ─────────┴── Resynthesis (oversampled lane)
                                                      Motion (base rate, BandSplitter)
-                                                     Shaper (BandSplitter ► per-band oversampling + ADAA ► output clipper)
+                                                     Shaper (BandSplitter ► per-band oversampling + ADAA2 ► output clipper)
 ```
 
 ## Source map
@@ -19,7 +19,7 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► CharacterChain ─�
 | `SimdMath.h` | Complex MAC kernels: SSE2 baseline (every x86-64) and AVX2+FMA selected at runtime via CPUID. |
 | `Enhancer.*` | Sub-octave divider (envelope following), 3-band harmonic exciter, Air Regen (bandwidth extension). |
 | `MotionStage.*` | 4-band drift/spread/lean/level, per-band on/off, crossfades neutral <-> active, pure-delay neutral path. |
-| `Shaper.*` | Curves + closed-form antiderivatives (ADAA 1st order), asym via bias + softer negative side, env-normalised Chebyshev 2nd/3rd generators, DC removal on the difference only, look-ahead clip-limiter (sliding min + box average, constant latency), rise-time based look-ahead suggestion. |
+| `Shaper.*` | Curves + closed-form first and second antiderivatives (incl. dilogarithm for tanh); 2nd-order ADAA (Bilbao et al. 2017) applied to the nonlinear residual r(x) = f(x) - x only, linear part passed with the exact one-sample ADAA2 delay (flat response); every band path delayed one lane sample, padded to one base sample per lane; asym via bias + softer negative side, env-normalised Chebyshev 2nd/3rd generators, DC removal on the difference only, look-ahead clip-limiter (sliding min + box average, constant latency), rise-time based look-ahead suggestion. |
 | `CharacterChain.*` | Lanes 1x/2x/4x/8x padded to equal latency (live/render switch never changes PDC); Resynthesis -> Motion -> Shaper. |
 | `StereoTools.*` | One FIR pass per M and S channel with two outputs (below/above bass-mono frequency) that already contain the M/S EQ and the air band: bass mono, width, audition, mid/side volume, balance - all linear phase, time aligned. Redesign rate-limited, crossfaded. |
 | `Analyzer.*` | Lock-free capture ring (audio thread) + FFT on the GUI thread, Blackman-Harris, prefix-sum fractional-octave smoothing. |

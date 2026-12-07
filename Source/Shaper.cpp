@@ -29,26 +29,88 @@ float ShaperStage::curve (Curve c, float x) noexcept
     }
 }
 
-float ShaperStage::antiderivative (Curve c, float x) noexcept
+//============================================================================== ADAA2 math (double precision)
+// F1, F2: first and second antiderivative of the normalised curve (F1(0) = F2(0) = 0).
+// R1, R2: the same for the nonlinear residual r(x) = f(x) - x, which is what ADAA2 is applied to.
+namespace adaa
 {
-    const float a = std::abs (x);
+constexpr double kLn2 = 0.69314718055994530942, kPi2Over12 = 0.82246703342411321824;
+
+// Dilogarithm Li2(z) for z in [-1, 0]: power series, Landen's identity for z < -1/2
+// (maps to w = z / (z - 1) in (1/3, 1/2], so the series always converges at least like 2^-k)
+double li2Negative (double z) noexcept
+{
+    auto series = [] (double w)
+    {
+        double sum = 0.0, p = w;
+        for (int k = 1; k < 200; ++k)
+        {
+            const double term = p / ((double) k * (double) k);
+            sum += term;
+            if (std::abs (term) < 1e-17 * std::abs (sum)) break;
+            p *= w;
+        }
+        return sum;
+    };
+    if (z >= -0.5) return series (z);
+    const double l = std::log1p (-z);
+    return -series (z / (z - 1.0)) - 0.5 * l * l;
+}
+
+double F1 (Curve c, double x) noexcept
+{
+    const double a = std::abs (x);
     switch (c)
     {
-        case Curve::Linear:   return 0.5f * x * x;
-        case Curve::HardClip: return a <= 1.0f ? 0.5f * x * x : a - 0.5f;
-        case Curve::Tanh:     return a + std::log1p (std::exp (-2.0f * a)) - 0.69314718f;
-        case Curve::SineFold: return 0.63661977f * (1.0f - std::cos (1.5707963f * x));
+        case Curve::Linear:   return 0.5 * x * x;
+        case Curve::HardClip: return a <= 1.0 ? 0.5 * x * x : a - 0.5;
+        case Curve::Tanh:     return a + std::log1p (std::exp (-2.0 * a)) - kLn2;
+        case Curve::SineFold: return 0.63661977236758134308 * (1.0 - std::cos (1.57079632679489661923 * x));
         case Curve::TriFold:
         {
-            float u = std::fmod (x + 1.0f, 4.0f); if (u < 0) u += 4.0f;
-            const float G = u <= 2.0f ? 0.5f * u * u - u : 3.0f * (u - 2.0f) - 0.5f * (u * u - 4.0f);
-            return G + 0.5f;
+            double u = std::fmod (x + 1.0, 4.0); if (u < 0) u += 4.0;
+            return (u <= 2.0 ? 0.5 * u * u - u : 3.0 * (u - 2.0) - 0.5 * (u * u - 4.0)) + 0.5;
+        }
+        case Curve::SoftClip:
+        default:              return a <= 1.5 ? 0.5 * x * x - x * x * x * x / 27.0 : 0.9375 + (a - 1.5);
+    }
+}
+
+double F2 (Curve c, double x) noexcept
+{
+    const double a = std::abs (x), sg = x < 0.0 ? -1.0 : 1.0;
+    switch (c)
+    {
+        case Curve::Linear:   return x * x * x / 6.0;
+        case Curve::HardClip: return a <= 1.0 ? x * x * x / 6.0 : sg * (1.0 / 6.0 + 0.5 * (a * a - 1.0) - 0.5 * (a - 1.0));
+        case Curve::Tanh:     // integral of log(cosh t): a^2/2 - a ln2 + (Li2(-e^-2a) + pi^2/12) / 2
+            return sg * (0.5 * a * a - a * kLn2 + 0.5 * (li2Negative (-std::exp (-2.0 * a)) + kPi2Over12));
+        case Curve::SineFold: return 0.63661977236758134308 * (x - 0.63661977236758134308 * std::sin (1.57079632679489661923 * x));
+        case Curve::TriFold:
+        {
+            // F1 is 4-periodic with mean 1/2: F2 = k * P + H(u) - H(1), x = 0 <-> u = 1
+            auto H = [] (double u)
+            {
+                if (u <= 2.0) return u * u * u / 6.0 - 0.5 * u * u + 0.5 * u;
+                const double d = u - 2.0;
+                return 1.0 / 3.0 + 1.5 * d * d - (u * u * u / 6.0 - 2.0 * u - (8.0 / 6.0 - 4.0)) + 0.5 * d;
+            };
+            const double k = std::floor ((x + 1.0) / 4.0), u = x + 1.0 - 4.0 * k;
+            return 2.0 * k + H (u) - 1.0 / 6.0;
         }
         case Curve::SoftClip:
         default:
-            return a <= 1.5f ? 0.5f * x * x - x * x * x * x / 27.0f : 0.9375f + (a - 1.5f);
+        {
+            if (a <= 1.5) return x * x * x / 6.0 - x * x * x * x * x / 135.0;
+            const double d = a - 1.5;
+            return sg * (0.50625 + 0.9375 * d + 0.5 * d * d);
+        }
     }
 }
+
+static inline double R1 (Curve c, double x) noexcept { return F1 (c, x) - 0.5 * x * x; }
+static inline double R2 (Curve c, double x) noexcept { return F2 (c, x) - x * x * x / 6.0; }
+} // namespace adaa
 
 struct Thr { float pos, neg, bias, off; };
 static inline Thr thresholds (const ShapeBand& b) noexcept
@@ -68,10 +130,22 @@ static inline float shapeC (Curve cv, float v, const Thr& t) noexcept
     const float c = v >= 0.0f ? t.pos : t.neg;
     return c * ShaperStage::curve (cv, v / c);
 }
-static inline float antiC (Curve cv, float v, const Thr& t) noexcept
+// Residual r_c(v) = c * r(v / c) and its antiderivatives c^2 R1(v / c), c^3 R2(v / c); the ceiling c
+// depends on the sign (asym), every branch is 0 with zero slope at v = 0, so the pieces join smoothly.
+static inline double residualC (Curve cv, double v, const Thr& t) noexcept
 {
-    const float c = v >= 0.0f ? t.pos : t.neg;
-    return c * c * ShaperStage::antiderivative (cv, v / c);
+    const double c = v >= 0.0 ? t.pos : t.neg;
+    return c * (double) ShaperStage::curve (cv, (float) (v / c)) - v;
+}
+static inline double resR1C (Curve cv, double v, const Thr& t) noexcept
+{
+    const double c = v >= 0.0 ? t.pos : t.neg;
+    return c * c * adaa::R1 (cv, v / c);
+}
+static inline double resR2C (Curve cv, double v, const Thr& t) noexcept
+{
+    const double c = v >= 0.0 ? t.pos : t.neg;
+    return c * c * c * adaa::R2 (cv, v / c);
 }
 
 float ShaperStage::transfer (float x, const ShapeBand& b) noexcept
@@ -132,6 +206,9 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
         L.lim.prepare (maxW, numCh, L.rate);
         // look-ahead latency (maxW at the lane rate) expressed at the base rate
         L.latency += maxW >> i;
+        // ADAA2 delays every band by one lane sample; the align line adds 2^i - 1 more = one base sample
+        L.align.prepare (numCh, (1 << i) - 1);
+        L.latency += 1;
         osMax = std::max (osMax, L.latency);
     }
     for (auto& L : lanes)
@@ -159,8 +236,17 @@ void ShaperStage::process (float* const* ch, int numChannels, int numSamples, co
         processChunk (ch, nc, off, std::min (maxBlk, numSamples - off), p, lane);
 }
 
-void ShaperStage::shapeBand (float* x, int n, BandState& st, const ShapeBand& b, double rate) noexcept
+void ShaperStage::shapeBand (float* x, int n, BandState& st, const ShapeBand& b, bool on, double rate) noexcept
 {
+    // Off: the same one-sample delay as a shaped band, so all bands stay time aligned
+    if (! on)
+    {
+        for (int i = 0; i < n; ++i) { const float s = x[i]; x[i] = st.sPrev; st.sPrev = s; }
+        st.primed = false;
+        st.env = st.dcX = st.dcY = 0.0f;
+        return;
+    }
+
     const float g = std::pow (10.0f, b.driveDb / 20.0f);
     const float og = std::pow (10.0f, b.outDb / 20.0f);
     const Thr t = thresholds (b);
@@ -168,25 +254,52 @@ void ShaperStage::shapeBand (float* x, int n, BandState& st, const ShapeBand& b,
     const float atk = std::exp (-1.0f / (0.0005f * (float) rate)), rls = std::exp (-1.0f / (0.030f * (float) rate));
     const float dcA = std::exp (-2.0f * 3.14159265f * 5.0f / (float) rate);   // 5 Hz, on the difference only
     const bool harm = b.h2 > 0.001f || b.h3 > 0.001f;
+    const bool nonlinear = b.curve != Curve::Linear;
+    const double eps = 1e-4 * std::min (t.pos, t.neg);   // ill-conditioning threshold in the v domain
+
+    if (! st.primed)
+    {
+        // (re)start the ADAA history from the previous input, so the delay stays exact
+        const double v = (double) st.sPrev * g + t.bias;
+        st.x1 = st.x2 = v;
+        st.r2x1 = nonlinear ? resR2C (b.curve, v, t) : 0.0;
+        st.d12 = nonlinear ? resR1C (b.curve, v, t) : 0.0;
+        st.primed = true;
+    }
 
     for (int i = 0; i < n; ++i)
     {
         const float s = x[i];
-        const float v0 = s * g;
-        const float v = v0 + t.bias;
-        float y;
-        if (b.curve == Curve::Linear) y = v;
-        else
+        const double x0 = (double) s * g + t.bias;
+
+        // second-order ADAA of the residual; its output belongs to x1 (one sample back)
+        double res = 0.0;
+        if (nonlinear)
         {
-            const float A = antiC (b.curve, v, t);
-            const float dv = v - st.v1;
-            y = std::abs (dv) > 1e-5f ? (A - st.A1) / dv : shapeC (b.curve, 0.5f * (v + st.v1), t);   // ADAA (1st order)
-            st.A1 = A;
+            const double r2x0 = resR2C (b.curve, x0, t);
+            const double d01 = std::abs (x0 - st.x1) > eps ? (r2x0 - st.r2x1) / (x0 - st.x1)
+                                                            : resR1C (b.curve, 0.5 * (x0 + st.x1), t);
+            if (std::abs (x0 - st.x2) > eps)
+                res = 2.0 * (d01 - st.d12) / (x0 - st.x2);
+            else
+            {
+                const double xb = 0.5 * (x0 + st.x2), delta = xb - st.x1;
+                res = std::abs (delta) > eps
+                    ? 2.0 / delta * (resR1C (b.curve, xb, t) + (st.r2x1 - resR2C (b.curve, xb, t)) / delta)
+                    : residualC (b.curve, 0.5 * (xb + st.x1), t);
+            }
+            st.r2x1 = r2x0;
+            st.d12 = d01;
         }
-        st.v1 = v;
-        y -= off;
+        float y = (float) (st.x1 + res) - off;
+        const float sd = st.sPrev;                 // dry sample aligned with y
+        st.x2 = st.x1;
+        st.x1 = x0;
+        st.sPrev = s;
+
         if (harm)
         {
+            const float v0 = sd * g;
             const float a = std::abs (v0);
             st.env = a + (a > st.env ? atk : rls) * (st.env - a);
             const float e = st.env + 1e-9f;
@@ -194,10 +307,10 @@ void ShaperStage::shapeBand (float* x, int n, BandState& st, const ShapeBand& b,
             y += b.h2 * 0.5f * e * (2.0f * u * u - 1.0f) - b.h3 * 0.5f * e * (4.0f * u * u * u - 3.0f * u);
         }
         // DC removal on the generated difference only (original band untouched)
-        const float diff = y - s;
+        const float diff = y - sd;
         const float hp = diff - st.dcX + dcA * st.dcY;
         st.dcX = diff; st.dcY = hp;
-        x[i] = (s + b.mix * hp) * og;
+        x[i] = (sd + b.mix * hp) * og;
     }
 }
 
@@ -313,9 +426,8 @@ void ShaperStage::processChunk (float* const* chPtr, int nc, int off, int n, con
     for (int b = 0; b < 3; ++b)
     {
         const auto& sb = p.band[(size_t) b];
-        if (! sb.on || ! p.enabled) continue;
         for (int c = 0; c < nc; ++c)
-            shapeBand (up[(size_t) b].getChannelPointer ((size_t) c), un, bst[(size_t) b][(size_t) c], sb, L.rate);
+            shapeBand (up[(size_t) b].getChannelPointer ((size_t) c), un, bst[(size_t) b][(size_t) c], sb, sb.on && p.enabled, L.rate);
     }
     for (int c = 0; c < nc; ++c)
     {
@@ -325,6 +437,7 @@ void ShaperStage::processChunk (float* const* chPtr, int nc, int off, int n, con
         for (int i = 0; i < un; ++i) d0[i] += d1[i] + d2[i];
     }
     float* upPtr[2] = { up[0].getChannelPointer (0), nc > 1 ? up[0].getChannelPointer (1) : nullptr };
+    L.align.process (upPtr, nc, un);   // bands are one lane sample late; complete it to one base sample
     if (p.clipOn && p.enabled) outputStage (upPtr, nc, un, L.lim, p, L.rate);
     else
     {

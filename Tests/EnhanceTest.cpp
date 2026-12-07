@@ -84,9 +84,41 @@ int main() {
       sp.band[1].asym=true; sp.band[1].asymAmt=0.8f; o=runS(1000,0.3,sp,2).first; double a2=tone(o,2000,sr)-tone(o,1000,sr);
       double dc=0; for (size_t i=o.size()/2;i<o.size();++i) dc+=o[i]; dc/= (double)(o.size()/2);
       std::printf("shaper tanh asym: 2nd %.1f dB rel, DC %.1e %s\n", a2, dc, (a2>-35&&std::abs(dc)<1e-3)?"OK":"FAIL"); fails += (a2>-35&&std::abs(dc)<1e-3)?0:1; }
-    for (int lane : {0, 3}) for (int adaaCurve : {2}) {   // aliasing: hard clip of 9 kHz -> 3rd harmonic 27k aliases to 21k at 1x
+    {   // ADAA2 antiderivatives: d/dx F2 = F1 and d/dx F1 = curve, for every curve, incl. far outside the ceiling
+        double worst1 = 0, worst2 = 0; const double h = 1e-5;
+        for (int c = 0; c <= 5; ++c) for (double x = -12.3; x <= 12.3; x += 0.0137) {
+            const Curve cv = (Curve) c;
+            worst2 = std::max (worst2, std::abs ((adaa::F2 (cv, x + h) - adaa::F2 (cv, x - h)) / (2 * h) - adaa::F1 (cv, x)));
+            worst1 = std::max (worst1, std::abs ((adaa::F1 (cv, x + h) - adaa::F1 (cv, x - h)) / (2 * h) - (double) ShaperStage::curve (cv, (float) x))); }
+        const double li2 = adaa::li2Negative (-1.0) + 3.14159265358979323846 * 3.14159265358979323846 / 12.0;
+        std::printf ("ADAA2 antiderivatives: F2'-F1 %.1e, F1'-f %.1e, Li2(-1) err %.1e %s\n", worst2, worst1, std::abs (li2),
+                     (worst2 < 1e-6 && worst1 < 1e-5 && std::abs (li2) < 1e-14) ? "OK" : "FAIL");
+        fails += (worst2 < 1e-6 && worst1 < 1e-5 && std::abs (li2) < 1e-14) ? 0 : 1; }
+    for (int lane : {1, 3}) {   // CPU of the worst case: three tanh bands, stereo
+        ShaperStage st; st.prepare (sr, 512, 2, 2048, 512); ShaperParams sp;
+        for (auto& b : sp.band) { b.on = true; b.curve = Curve::Tanh; b.driveDb = 12; }
+        juce::AudioBuffer<float> buf (2, 512); juce::Random rnd (1);
+        const int blocks = (int) (10.0 * sr / 512);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int k = 0; k < blocks; ++k) { for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) buf.setSample (c, i, rnd.nextFloat() - 0.5f);
+            st.process (buf.getArrayOfWritePointers(), 2, 512, sp, lane); }
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("shaper CPU, 3 tanh bands stereo, %dx: %.1f %% of one core\n", 1 << lane, ms / 100.0); }
+    for (int lane : {0, 1, 3}) for (int adaaCurve : {2, 3}) {   // aliasing: clip of 9 kHz -> 3rd harmonic 27k aliases to 21k at 1x
         ShaperParams sp; sp.band[2].on=true; sp.band[2].curve=(Curve)adaaCurve; sp.band[2].driveDb=12; sp.xoverHz={150,2500};
-        auto o=runS(9000,0.5,sp,lane).first; std::printf("hard clip alias @21 kHz, %dx (+ADAA): %.1f dB (fundamental %.1f)\n", 1<<lane, tone(o,21000,sr), tone(o,9000,sr)); }
+        auto o=runS(9000,0.5,sp,lane).first;
+        // ADAA2 on the residual; first-order ADAA on the whole band reached 19.9 / 66.9 / 86.7 dB (hard clip 1x/2x/8x)
+        const double need = adaaCurve==2 ? (lane==0 ? 45.0 : lane==1 ? 72.0 : 95.0) : (lane==0 ? 40.0 : 100.0);
+        const double rej = tone(o,9000,sr)-tone(o,21000,sr);
+        std::printf("%s alias @21 kHz, %dx (ADAA2): %.1f dB below the fundamental %s\n", adaaCurve==2?"hard clip":"tanh", 1<<lane, rej, rej>need?"OK":"FAIL");
+        fails += rej>need?0:1; }
+    for (int lane : {0, 1}) for (double f : {12000.0, 16000.0, 20000.0}) {   // an active band below its ceiling must stay flat
+        ShaperParams sp; sp.band[2].on=true; sp.band[2].curve=Curve::SoftClip; sp.xoverHz={150,2500};
+        ShaperParams off; auto o=runS(f,0.05,sp,lane).first, r=runS(f,0.05,off,lane).first;
+        // first-order ADAA on the whole band lost -3.0/-6.0/-11.7 dB (1x) and -0.7/-1.3/-2.0 dB (2x) here
+        const double d = tone(o,f,sr)-tone(r,f,sr);
+        std::printf("soft clip band, linear region, %dx: %5.0f Hz %+.2f dB vs. band off %s\n", 1<<lane, f, d, std::abs(d)<0.05?"OK":"FAIL");
+        fails += std::abs(d)<0.05?0:1; }
     { ShaperParams sp; sp.clipOn=true; sp.clipMode=1; sp.clipDb=-6; sp.lookMs=1.5f; auto o=runS(200,0.9,sp,2).first; double pk=0; for (size_t i=o.size()/2;i<o.size();++i) pk=std::max(pk,(double)std::abs(o[i]));
       std::printf("look-ahead clip-limiter 1.5 ms: peak %.2f dBFS (ceiling -6) %s\n", 20*std::log10(pk), 20*std::log10(pk)<-5.9?"OK":"FAIL"); fails += 20*std::log10(pk)<-5.9?0:1; }
     // CharacterChain: every lane same latency, neutral pass-through
