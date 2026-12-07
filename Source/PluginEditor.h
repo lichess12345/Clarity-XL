@@ -285,7 +285,7 @@ private:
 
     Knob strength, detail, attack, release, bright;
     Knob eSub, eSubFreq, eLow, eMid, eHigh, eAir, eAirBand, eAirBandHz;
-    Bar harmonic, percussive, knee, transient, resDepth, resSel, resThr, range, mix, output, input;
+    Bar harmonic, percussive, knee, transient, resDepth, resSel, resThr, range, mix, masking, output, input;
     juce::TextButton linkBtn { "LINK" }, autoGainBtn { "AUTO GAIN" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> linkAtt, autoGainAtt;
     // volume link: moving one volume moves the other inversely (GUI gang, like hardware)

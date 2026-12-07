@@ -432,6 +432,9 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     setupBar (resThr, ParamID::resThr, "Res Threshold");
     setupBar (range, ParamID::range, "Range");
     setupBar (mix, ParamID::mix, "Mix");
+    setupBar (masking, ParamID::masking, "Masking");
+    masking.slider.setTooltip ("Psychoacoustic masking: only remove artifacts that are audible next to the music. "
+                               "0 % = clean everything (classic), 100 % = leave masked artifacts alone (more natural, less removal).");
     setupBar (output, ParamID::output, "Volume Out");
     setupBar (input, ParamID::input, "Volume In");
     linkBtn.setClickingTogglesState (true);
@@ -592,7 +595,7 @@ void ClarityMainView::updateSectionStates()
                        &release.slider, &release.label, &bright.slider, &bright.label,
                        &harmonic.slider, &harmonic.label, &percussive.slider, &percussive.label, &knee.slider, &knee.label,
                        &transient.slider, &transient.label, &resDepth.slider, &resDepth.label, &resSel.slider, &resSel.label,
-                       &resThr.slider, &resThr.label, &range.slider, &range.label, &mix.slider, &mix.label, &deltaBtn }, st[0] == 1);
+                       &resThr.slider, &resThr.label, &range.slider, &range.label, &mix.slider, &mix.label, &masking.slider, &masking.label, &deltaBtn }, st[0] == 1);
     graph.setAlpha (st[0] == 1 ? 1.0f : 0.35f);
     setGroupEnabled ({ &eSub.slider, &eSub.label, &eSubFreq.slider, &eSubFreq.label, &eLow.slider, &eLow.label,
                        &eMid.slider, &eMid.label, &eHigh.slider, &eHigh.label, &eAir.slider, &eAir.label,
@@ -714,10 +717,10 @@ void ClarityMainView::resized()
         small[i]->slider.setBounds (cx, cy + 14, sw, 72);
     }
 
-    // advanced bars: 2 columns x 5 rows (last row: Mix only)
-    Bar* bars[] = { &harmonic, &percussive, &knee, &transient, &resDepth, &resSel, &resThr, &range, &mix };
+    // advanced bars: 2 columns x 5 rows
+    Bar* bars[] = { &harmonic, &percussive, &knee, &transient, &resDepth, &resSel, &resThr, &range, &mix, &masking };
     const int colW = (w - 12) / 2;
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 10; ++i)
     {
         const int cx = x0 + (i % 2) * (colW + 12), cy = 372 + (i / 2) * 50;
         bars[i]->label.setBounds (cx, cy, colW, 14);

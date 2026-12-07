@@ -153,6 +153,8 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::enhanceOn, 1 }, "Resynthesis On", true));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::motionOn, 1 },  "Motion On", true));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::satOn, 1 },     "Shaper On", true));
+    // appended (1.2.0): default 0 keeps every existing project and preset bit-identical
+    add (ParamID::masking, "Masking", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
     return { p.begin(), p.end() };
 }
 
@@ -221,6 +223,7 @@ clarity::EngineParams ClarityAudioProcessor::currentParams() const
     p.resSelectivity = v (ParamID::resSel);
     p.resThresholdDb = v (ParamID::resThr);
     p.rangeDb = v (ParamID::range);
+    p.masking = v (ParamID::masking);
     p.mix = v (ParamID::mix);
     p.outputDb = v (ParamID::output);
     p.delta = v (ParamID::delta) > 0.5f;

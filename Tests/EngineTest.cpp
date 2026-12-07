@@ -132,6 +132,60 @@ int main()
         fails += err < 1e-6 ? 0 : 1;
     }
 
+    // 4) Masking: artifacts next to a loud tone are masked (left alone), the same artifacts in an
+    //    empty region stay audible (still reduced); masking 0 changes nothing (default, bit-identical)
+    {
+        std::vector<float> m (N);
+        std::mt19937 r2 (7);
+        std::normal_distribution<float> nd2 (0.0f, 1.0f);
+        // narrow-band "watery" artifacts: low-passed noise (two one-poles at 40 Hz) on a carrier,
+        // i.e. a fluctuating band about 80 Hz wide
+        const double lc = std::exp (-2 * M_PI * 40.0 / sr);
+        double n1a = 0, n1b = 0, n2a = 0, n2b = 0;
+        for (size_t i = 0; i < N; ++i)
+        {
+            const double t = (double) i / sr;
+            n1a = lc * n1a + (1 - lc) * nd2 (r2); n1b = lc * n1b + (1 - lc) * n1a;
+            n2a = lc * n2a + (1 - lc) * nd2 (r2); n2b = lc * n2b + (1 - lc) * n2a;
+            double s = 0.4 * std::sin (2 * M_PI * 1000.0 * t);                            // loud masker
+            s += 0.3 * n1b * std::sin (2 * M_PI * 1150.0 * t);                              // artifact under the masker
+            s += 0.3 * n2b * std::sin (2 * M_PI * 9000.0 * t);                              // same artifact, nothing around it
+            m[i] = (float) s;
+        }
+        auto measure = [&] (float maskAmt, float& nearTone, float& farAway, std::vector<float>* outL)
+        {
+            SpectralEngine e; e.prepare (sr, 512, 2);
+            EngineParams p; p.strength = 2.0f; p.detail = 0.8f; p.resDepth = 0.0f; p.nodeAmt = { 0.0f, 0.0f, 0.0f, 0.0f }; p.masking = maskAmt;
+            auto L = m, R = m;
+            const int block = 480; double sumNear = 0, sumFar = 0; int frames = 0;
+            for (size_t pos = 0; pos < L.size(); pos += block)
+            {
+                const int n = (int) std::min<size_t> (block, L.size() - pos);
+                float* ch[2] = { L.data() + pos, R.data() + pos };
+                e.process (ch, 2, n, p);
+                if (pos > N / 2)
+                {
+                    double a = 0, b = 0;
+                    for (int d = -100; d <= 100; d += 20) { a += e.reductionAt (1150.0f + (float) d); b += e.reductionAt (9000.0f + (float) d); }
+                    sumNear += a / 11.0; sumFar += b / 11.0; ++frames;
+                }
+            }
+            nearTone = (float) (sumNear / frames); farAway = (float) (sumFar / frames);
+            if (outL) *outL = L;
+        };
+        float n0, f0, n1, f1;
+        std::vector<float> outDefault, outZero;
+        measure (0.0f, n0, f0, &outZero);
+        {   // masking 0 must equal the engine without the masking code path (default params)
+            SpectralEngine e; e.prepare (sr, 512, 2);
+            EngineParams p; p.strength = 2.0f; p.detail = 0.8f; p.resDepth = 0.0f; p.nodeAmt = { 0.0f, 0.0f, 0.0f, 0.0f };
+            auto L = m, R = m; run (e, L, R, p); outDefault = L;
+        }
+        measure (1.0f, n1, f1, nullptr);
+        std::printf ("[4] masking: reduction next to the tone %.1f -> %.1f dB, in the empty region %.1f -> %.1f dB  %s\n",
+                     n0, n1, f0, f1, (n0 > 2.0f && n1 < 0.5f * n0 && f1 > 0.7f * f0 && f0 > 2.0f && outDefault == outZero) ? "OK" : "FAIL");
+        fails += (n0 > 2.0f && n1 < 0.5f * n0 && f1 > 0.7f * f0 && f0 > 2.0f && outDefault == outZero) ? 0 : 1;
+    }
     std::printf (fails == 0 ? "ALL TESTS PASSED\n" : "%d TEST(S) FAILED\n", fails);
     return fails;
 }

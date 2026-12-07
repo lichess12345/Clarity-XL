@@ -8,6 +8,10 @@
 //  2) Resonance suppression: bins standing out of a smoothed spectral
 //     envelope by more than a threshold are pulled down; persistent
 //     (stationary) peaks are treated more strongly.
+//  Optional masking (EngineParams::masking): the artifact reduction is limited to artifacts that
+//  stick out of the masking threshold of the wanted (harmonic + percussive) signal, after the
+//  Johnston model as used in noise-repellent / libspecbleach: 1-Bark bands, Schroeder spreading
+//  function, tonality-dependent offset. Inaudible (masked) artifacts are left alone.
 // Ideas inspired by Deshimmer (MIT, TheApeMachine); implementation is original.
 
 #include <juce_dsp/juce_dsp.h>
@@ -33,6 +37,7 @@ struct EngineParams
     float resSelectivity= 0.5f;   // 0..1 (higher = only narrow peaks)
     float resThresholdDb= 3.0f;   // 0..12
     float rangeDb       = 12.0f;  // max reduction 3..24
+    float masking       = 0.0f;   // 0..1 psychoacoustic masking: only reduce artifacts that are audible
     float mix           = 1.0f;   // 0..1
     float outputDb      = 0.0f;
     bool  delta         = false;
@@ -76,6 +81,7 @@ public:
 private:
     void processFrame (const EngineParams& p);
     void computeGains (const EngineParams& p);
+    void computeAudibility (float mH2, float mP2);   // fills `audible` (0 = masked .. 1 = clearly audible) per bin
 
     double sr = 44100.0;
     int fftOrder = 11, fftSize = 2048, hop = 512, numBins = 1025;
@@ -95,6 +101,15 @@ private:
     int histPos = 0;
     std::vector<float> harm, perc, envDb, persist, redSmooth, gains, binHz;
     std::vector<float> prefix;                        // prefix sum helper
+
+    // masking model (Bark bands)
+    static constexpr int maxBands = 28;
+    int numBands = 1;
+    std::vector<int> binBand;                         // band index per bin
+    std::vector<float> binBark;                       // Bark position per bin
+    std::array<float, maxBands> bandBins {};          // bins per band
+    std::array<std::array<float, maxBands>, maxBands> spread {};   // [maskee][masker], linear power
+    std::vector<float> audible;                       // per bin, 0..1
     std::vector<float> scratch;
 
     // display

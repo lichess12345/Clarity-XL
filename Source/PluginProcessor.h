@@ -58,6 +58,7 @@ namespace ParamID
     inline constexpr const char* midVol     = "midVolume";
     inline constexpr const char* sideVol    = "sideVolume";
     inline constexpr const char* stereoOn   = "stereoOn";
+    inline constexpr const char* masking    = "cleanMasking";   // added in 1.2.0
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut
