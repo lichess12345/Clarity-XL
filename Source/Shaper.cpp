@@ -181,12 +181,13 @@ void ShaperStage::Limiter::reset()
     dqHead = dqTail = 0; boxSum = (double) W; g = 1.0f; pos = 0; t = 0;
 }
 
-void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int firLength, int firBlock)
+void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int firLength, int firBlock, bool live)
 {
     sr = sampleRate; numCh = std::max (1, numChannels); maxBlk = std::max (16, maxBlock);
-    split.prepare (sr, numCh, 2, firLength, firBlock);
+    split.prepare (sr, numCh, 2, live ? 0 : firLength, firBlock);
+    activeLanes = live ? 1 : numLanes;
     osMax = 0;
-    for (int i = 0; i < numLanes; ++i)
+    for (int i = 0; i < activeLanes; ++i)
     {
         auto& L = lanes[(size_t) i];
         L.rate = sr * (1 << i);
@@ -202,7 +203,7 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
                 L.latency = (int) std::lround (o->getLatencyInSamples());
             }
         }
-        const int maxW = (1 << i) * (int) std::ceil (kMaxLookMs * 0.001 * sr);   // whole base-rate samples
+        const int maxW = live ? 1 : (1 << i) * (int) std::ceil (kMaxLookMs * 0.001 * sr);   // whole base-rate samples
         L.lim.prepare (maxW, numCh, L.rate);
         // look-ahead latency (maxW at the lane rate) expressed at the base rate
         L.latency += maxW >> i;
@@ -211,9 +212,12 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
         L.latency += 1;
         osMax = std::max (osMax, L.latency);
     }
-    for (auto& L : lanes)
+    for (int i = activeLanes; i < numLanes; ++i)   // LIVE: free the unused oversampling lanes
+        for (auto& o : lanes[(size_t) i].os) o.reset();
+    for (int i = 0; i < activeLanes; ++i)
     {
         // the look-ahead delay is maxW/factor base samples; round so every lane totals osMax
+        auto& L = lanes[(size_t) i];
         L.pad.prepare (numCh, osMax - L.latency);
     }
     for (auto& b : bandBuf) b.assign ((size_t) numCh, std::vector<float> ((size_t) maxBlk, 0.0f));
@@ -231,7 +235,7 @@ void ShaperStage::process (float* const* ch, int numChannels, int numSamples, co
     cfg.mode = p.filter.mode; cfg.mixHz = p.filter.mixHz; cfg.slope = p.filter.slope;
     cfg.hz[0] = p.xoverHz[0]; cfg.hz[1] = p.xoverHz[1];
     split.setConfig (cfg);
-    lane = std::clamp (lane, 0, numLanes - 1);
+    lane = std::clamp (lane, 0, activeLanes - 1);
     for (int off = 0; off < numSamples; off += maxBlk)
         processChunk (ch, nc, off, std::min (maxBlk, numSamples - off), p, lane);
 }

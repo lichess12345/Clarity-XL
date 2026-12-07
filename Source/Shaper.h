@@ -70,7 +70,8 @@ class ShaperStage
 {
 public:
     static constexpr int numLanes = 4;   // 1x 2x 4x 8x
-    void prepare (double sampleRate, int maxBlock, int numChannels, int firLength, int firBlock);
+    // live: IIR band split, no oversampling lanes, no output look-ahead (latency 2 samples)
+    void prepare (double sampleRate, int maxBlock, int numChannels, int firLength, int firBlock, bool live = false);
     int  getLatency() const noexcept { return split.getLatency() + osMax; }
     void process (float* const* ch, int numChannels, int numSamples, const ShaperParams& p, int lane);
 
@@ -117,6 +118,7 @@ private:
     BandSplitter split;
     std::array<Lane, numLanes> lanes;
     int osMax = 0, maxBlk = 512, numCh = 2;
+    int activeLanes = numLanes;   // 1 in LIVE
     double sr = 48000.0;
     std::array<std::vector<std::vector<float>>, 3> bandBuf;
     std::array<std::array<BandState, 2>, 3> bst {};

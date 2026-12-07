@@ -276,12 +276,12 @@ private:
     void askSavePreset();
     juce::String shownPresetName;
     juce::TextButton presetBtn;
-    juce::TextButton bypassBtn { "Bypass" }, deltaBtn { "Delta" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, deltaAtt;
+    juce::TextButton bypassBtn { "Bypass" }, deltaBtn { "Delta" }, liveBtn { "LIVE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, deltaAtt, liveAtt;
     juce::TextButton cleanTgl { "CLEAN" }, enhanceTgl { "RESYNTH" }, motionTgl { "MOTION" }, satTgl { "SHAPER" };
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> blockAtt;
     void updateSectionStates();
-    std::array<int, 4> lastStates { -1, -1, -1, -1 };
+    std::array<int, 5> lastStates { -1, -1, -1, -1, -1 };   // clean, resynth, motion, shaper, live
 
     Knob strength, detail, attack, release, bright;
     Knob eSub, eSubFreq, eLow, eMid, eHigh, eAir, eAirBand, eAirBandHz;

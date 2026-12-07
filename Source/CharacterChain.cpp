@@ -4,14 +4,16 @@
 namespace clarity
 {
 
-void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels)
+void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels, bool live)
 {
     numCh = std::max (1, numChannels);
+    liveMode = live;
     enhMax = 0;
     for (int i = 0; i < numLanes; ++i)
     {
         auto& L = lanes[(size_t) i];
         const int factor = 1 << i;
+        if (live && i > 0) { L.os.reset(); L.latency = 0; continue; }   // LIVE: 1x lane only
         if (i > 0)
         {
             L.os = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) numCh, (size_t) i,
@@ -24,9 +26,9 @@ void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels)
         enhMax = std::max (enhMax, L.latency);
     }
     for (auto& L : lanes) L.pad.prepare (numCh, enhMax - L.latency);
-    const int fir = firLengthFor (sampleRate);
+    const int fir = live ? 0 : firLengthFor (sampleRate);
     motion.prepare (sampleRate, maxBlock, numCh, fir, 256);
-    shaper.prepare (sampleRate, maxBlock, numCh, fir, 256);
+    shaper.prepare (sampleRate, maxBlock, numCh, fir, 256, live);
 }
 
 void CharacterChain::process (juce::AudioBuffer<float>& buffer, int numChannels, int laneIndex,
@@ -36,7 +38,7 @@ void CharacterChain::process (juce::AudioBuffer<float>& buffer, int numChannels,
     const int nc = std::min ({ numChannels, numCh, buffer.getNumChannels() });
     const int n = buffer.getNumSamples();
     if (nc <= 0 || n <= 0) return;
-    laneIndex = std::clamp (laneIndex, 0, numLanes - 1);
+    laneIndex = liveMode ? 0 : std::clamp (laneIndex, 0, numLanes - 1);
     auto& L = lanes[(size_t) laneIndex];
 
     const bool doEnh = active && enhanceOn && Enhancer::isActive (ep);

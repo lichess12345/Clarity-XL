@@ -5,6 +5,8 @@
 //    high = EQ(f) * (1 - LP(f))   (above)
 //  so EQ, bass mono, width and audition cost one convolution per channel and keep mid and
 //  side perfectly time aligned. Latency is constant (FIR centre + partition).
+//  LIVE: one minimum-phase FIR per channel with the same magnitude (bass mono, width, audition
+//  and the M/S EQ + air band folded into it), short partitions -> about 1.3 ms of latency.
 
 #include "Crossover.h"
 #include "DelayLine.h"
@@ -39,17 +41,20 @@ struct StereoParams
 class StereoTools
 {
 public:
-    void prepare (double sampleRate, int maxBlock, int firLength, int firBlock);
-    int  getLatency() const noexcept { return firLen / 2 + mFir.getLatency(); }
+    void prepare (double sampleRate, int maxBlock, int firLength, int firBlock, bool live = false);
+    int  getLatency() const noexcept { return liveMode ? mFir.getLatency() : firLen / 2 + mFir.getLatency(); }
     // apply = false: pure delay (bypass / delta)
     void process (float* L, float* R, int n, const StereoParams& p, bool apply);
 
 private:
     void redesign (const StereoParams& p);
+    bool redesignLive (const StereoParams& p);   // false while the previous IR change still crossfades
+    void processLive (float* L, float* R, int n, const StereoParams& p, bool apply);
     static void design (std::vector<float>& h, double sr, int N, const MsEq& eq, const StereoParams& p, bool low);
 
     double sr = 48000.0;
     int firLen = 4096;
+    bool liveMode = false;
     PartitionedFir mFir, sFir;
     std::vector<std::vector<float>> irs;
     StereoParams designed; bool hasDesign = false;

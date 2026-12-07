@@ -375,6 +375,14 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     saveBtn.onClick = [this] { askSavePreset(); };
     saveBtn.setTooltip ("Save the current settings as your own preset (Documents/Clarity-XL Presets)");
 
+    liveBtn.setComponentID ("block");
+    liveBtn.setClickingTogglesState (true);
+    liveBtn.setTooltip ("LIVE: low latency for tracking and live playing (about 12 ms instead of about 200 ms). "
+                        "CLEAN uses a short analysis window, oversampling is off and every filter is minimum phase. "
+                        "Resolution and oversampling are fixed while LIVE is on. Switch it off again for mixing and mastering.");
+    addAndMakeVisible (liveBtn);
+    liveAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamID::liveMode, liveBtn);
+
     bypassBtn.setComponentID ("bypass");
     for (auto* b : { &bypassBtn, &deltaBtn }) { b->setClickingTogglesState (true); addAndMakeVisible (*b); }
     bypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamID::bypass, bypassBtn);
@@ -593,7 +601,8 @@ static void setGroupEnabled (std::initializer_list<juce::Component*> comps, bool
 void ClarityMainView::updateSectionStates()
 {
     auto on = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load() > 0.5f ? 1 : 0; };
-    const std::array<int, 4> st { on (ParamID::cleanOn), on (ParamID::enhanceOn), on (ParamID::motionOn), on (ParamID::satOn) };
+    const std::array<int, 5> st { on (ParamID::cleanOn), on (ParamID::enhanceOn), on (ParamID::motionOn), on (ParamID::satOn),
+                                  on (ParamID::liveMode) };
     if (st == lastStates) return;
     lastStates = st;
 
@@ -608,6 +617,8 @@ void ClarityMainView::updateSectionStates()
                        &eAirBand.slider, &eAirBand.label, &eAirBandHz.slider, &eAirBandHz.label }, st[1] == 1);
     motionPanel.setSectionEnabled (st[2] == 1);
     shaperPanel.setSectionEnabled (st[3] == 1);
+    // LIVE fixes the CLEAN resolution and the oversampling
+    setGroupEnabled ({ &resBox, &resL, &osLiveBox, &osLiveL, &osRenderBox, &osRenderL }, st[4] == 0);
 }
 
 void ClarityMainView::paint (juce::Graphics& g)
@@ -695,7 +706,8 @@ void ClarityMainView::resized()
     }
 
     // header preset bar (centred above graph)
-    auto pb = juce::Rectangle<int> (196, 13, 316, 28);
+    liveBtn.setBounds (460, 13, 52, 28);
+    auto pb = juce::Rectangle<int> (196, 13, 258, 28);
     prevBtn.setBounds (pb.removeFromLeft (26));
     saveBtn.setBounds (pb.removeFromRight (46));
     pb.removeFromRight (4);

@@ -21,7 +21,9 @@ class CharacterChain
 public:
     static constexpr int numLanes = 4;   // 1x 2x 4x 8x
 
-    void prepare (double sampleRate, int maxBlock, int numChannels);
+    // live: no oversampling lanes, IIR band filters, no output look-ahead (a few samples of latency)
+    void prepare (double sampleRate, int maxBlock, int numChannels, bool live = false);
+    bool isLive() const noexcept { return liveMode; }
     int  getLatencySamples() const noexcept { return enhMax + motion.getLatency() + shaper.getLatency(); }
 
     void process (juce::AudioBuffer<float>& buffer, int numChannels, int laneIndex,
@@ -45,6 +47,7 @@ private:
     MotionStage motion;
     ShaperStage shaper;
     int enhMax = 0, numCh = 2;
+    bool liveMode = false;
 };
 
 } // namespace clarity

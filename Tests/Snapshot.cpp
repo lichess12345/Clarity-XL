@@ -77,6 +77,37 @@ static int procTest()
         std::printf ("user preset save/load/delete: saved %d loaded %d sideVol %.1f on %.0f listed %d name %d host-restore %d factory %d delete %d %s\n",
                      saved, loaded, sv, on, listed, named, restored, fac, del, ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
     }
+    {   // LIVE mode: low latency, still exact bypass, flat when neutral, EQ / air / shaper still work
+        auto live = [&] (ClarityAudioProcessor& p) { setP (p, ParamID::liveMode, 1); p.prepareToPlay (sr, bs); };
+        auto neutral = [&] (ClarityAudioProcessor& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0); };
+        run ([&] (auto& p) { live (p); setP (p, ParamID::bypass, 1); }, 1000, o, lat);
+        e = errVsDelayed (o, lat, 1000);
+        const bool okB = e < 1e-6 && lat < (int) (0.015 * sr);
+        std::printf ("LIVE bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, okB ? "OK" : "FAIL"); fails += okB ? 0 : 1;
+        double worst = 0;
+        for (double f : { 40.0, 80.0, 500.0, 2100.0, 6000.0, 12000.0, 18000.0 }) {
+            run ([&] (auto& p) { live (p); neutral (p); }, f, o, lat);
+            worst = std::max (worst, std::abs (level (o, f) - 20 * std::log10 (0.25))); }
+        std::printf ("LIVE neutral: max level deviation %.3f dB %s\n", worst, worst < 0.1 ? "OK" : "FAIL"); fails += worst < 0.1 ? 0 : 1;
+        // drive the shaper (all bands, linear-phase filter setting is forced to minimum phase) and the clipper
+        run ([&] (auto& p) { live (p); neutral (p); setP (p, ParamID::xMode, 3);
+                             for (int b = 0; b < 3; ++b) { setP (p, ParamID::sp (b, "On").toRawUTF8(), 1); setP (p, ParamID::sp (b, "Drive").toRawUTF8(), 12); }
+                             setP (p, ParamID::clipOn, 1); }, 300, o, lat);
+        bool finite = true; double pk = 0; for (float v : o) { finite = finite && std::isfinite (v); pk = std::max (pk, (double) std::abs (v)); }
+        std::printf ("LIVE shaper driven: finite %d, peak %.2f %s\n", finite, pk, finite && pk < 2.0 ? "OK" : "FAIL"); fails += finite && pk < 2.0 ? 0 : 1;
+        // switching from the host side: the processor re-prepares itself on the message thread
+        ClarityAudioProcessor p; p.setPlayConfigDetails (2, 2, sr, bs); p.prepareToPlay (sr, bs);
+        const int latStd = p.getLatencySamples();
+        setP (p, ParamID::liveMode, 1);
+        juce::AudioBuffer<float> buf (2, bs); buf.clear(); juce::MidiBuffer midi; p.processBlock (buf, midi);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        const int latLive = p.getLatencySamples();
+        setP (p, ParamID::liveMode, 0); p.processBlock (buf, midi);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        const bool okS = latLive < (int) (0.015 * sr) && p.getLatencySamples() == latStd && p.isLivePrepared() == false;
+        std::printf ("LIVE switch: latency %d (%.1f ms) -> %d (%.1f ms) -> %d %s\n", latStd, latStd / sr * 1000, latLive, latLive / sr * 1000,
+                     p.getLatencySamples(), okS ? "OK" : "FAIL"); fails += okS ? 0 : 1;
+    }
     std::printf (fails ? "PROCESSOR TESTS FAILED\n" : "PROCESSOR TESTS PASSED\n");
     return fails;
 }

@@ -23,7 +23,9 @@ Built with JUCE 8 (C++17), CMake. Windows VST3 + Standalone (Linux builds for te
 | **ANALYZER** | SPAN-style analyzer (Blackman-Harris, 4k-32k FFT, fractional-octave smoothing, slope, averaging, max hold, hover readout with note names), **Mid + Side in two colours**. Utility-style **stereo section**: Mono, Bass Mono (20-300 Hz, 12/24/48 dB/oct) with Audition, Width 0-400 %, Balance, Mid/Side volume and a **linear-phase Mid/Side EQ** (per channel: high pass - bell - low pass, each band click-to-toggle, drag on the spectrum). Whole section switchable. |
 | **Global** | Band filters for Motion + Shaper: **Min Phase** (LR24), **Analog** (LR12), **Mixed** (min phase below an adjustable split, linear phase above), **Linear Phase** (LR-shaped FIR, selectable slope). Oversampling live/render (off/2x/4x/8x, render used automatically when the host bounces offline). Auto gain (output follows input level), volume in/out with gang link, bit-exact latency-compensated bypass, automatic DC removal, resizable UI, 9 factory presets plus **your own presets** (SAVE button / preset menu, stored as `.clxpreset` XML in `Documents/Clarity-XL Presets`, shared by every DAW). |
 
-Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase filters + the 4096 STFT); the host compensates it. Not intended for live tracking.
+Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase filters + the 4096 STFT); the host compensates it.
+
+**LIVE mode** (header button, new in 1.3.0): ≈ 12 ms at 48 kHz for tracking and live playing. CLEAN uses one 512-pt STFT, oversampling is off, band filters run as IIR (minimum phase) and the Stereo / M/S EQ / air band become one minimum-phase FIR per channel with the same magnitude response (64-sample partitions). Resolution and oversampling are fixed while LIVE is on; switching re-prepares the DSP and reports the new latency to the host.
 
 ## Build
 

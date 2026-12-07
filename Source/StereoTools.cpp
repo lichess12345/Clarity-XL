@@ -53,14 +53,15 @@ void StereoTools::design (std::vector<float>& h, double sr, int N, const MsEq& e
     }, false);
 }
 
-void StereoTools::prepare (double sampleRate, int maxBlock, int firLength, int firBlock)
+void StereoTools::prepare (double sampleRate, int maxBlock, int firLength, int firBlock, bool live)
 {
-    sr = sampleRate; firLen = firLength;
+    sr = sampleRate; firLen = firLength; liveMode = live;
     mFir.prepare (firLen, firBlock, 1);
     sFir.prepare (firLen, firBlock, 1);
     M.assign ((size_t) std::max (16, maxBlock), 0.0f); S = M; dL = M; dR = M;
     hasDesign = false; blocksSinceDesign = 1000;
-    redesign (designed);
+    if (liveMode) redesignLive (designed);
+    else          redesign (designed);
     mFir.reset(); sFir.reset();
     delay.prepare (2, getLatency());
 }
@@ -77,8 +78,59 @@ void StereoTools::redesign (const StereoParams& p)
     designed = p; hasDesign = true; blocksSinceDesign = 0;
 }
 
+bool StereoTools::redesignLive (const StereoParams& p)
+{
+    // gains that the linear-phase path applies in the time domain are folded into the magnitude
+    const double gLo = p.monoAll ? 0.0 : 1.0 - p.monoAmt, gHi = p.monoAll ? 0.0 : p.width;
+    auto lp = [&p] (double hz) { return 1.0 / (1.0 + std::pow (hz / (double) p.monoHz, (double) p.slope)); };
+    irs.resize (1);
+    BandSplitter::designMinPhaseFromMagnitude (irs[0], sr, firLen, [&] (double hz)
+        { return p.mid.magnitude (hz) * StereoParams::airMagnitude (hz, p.airHz, p.airDb) * (p.audition ? lp (hz) : 1.0); });
+    if (! mFir.setIRs (irs)) return false;
+    BandSplitter::designMinPhaseFromMagnitude (irs[0], sr, firLen, [&] (double hz)
+        { const double l = lp (hz);
+          return p.side.magnitude (hz) * StereoParams::airMagnitude (hz, p.airHz, p.airDb) * (gLo * l + (p.audition ? 0.0 : gHi * (1.0 - l))); });
+    if (! sFir.setIRs (irs)) return false;
+    designed = p; hasDesign = true; blocksSinceDesign = 0;
+    return true;
+}
+
+void StereoTools::processLive (float* L, float* R, int n, const StereoParams& pIn, bool apply)
+{
+    StereoParams p = pIn;
+    if (! apply) { p = StereoParams {}; }   // neutral design: flat (min-phase of a flat response = impulse)
+    auto same = [] (float a, float b, float tol) { return std::abs (a - b) <= tol; };
+    const bool changed = ! hasDesign || ! (p.mid == designed.mid) || ! (p.side == designed.side)
+        || ! same (p.monoHz, designed.monoHz, 0.05f) || p.slope != designed.slope
+        || ! same (p.airDb, designed.airDb, 0.01f) || ! same (p.airHz, designed.airHz, 1.0f)
+        || ! same (p.monoAmt, designed.monoAmt, 0.002f) || ! same (p.width, designed.width, 0.002f)
+        || p.monoAll != designed.monoAll || p.audition != designed.audition;
+    if (changed && ++blocksSinceDesign >= 4) redesignLive (p);   // rate limited, IR changes crossfade
+
+    const bool stereo = R != nullptr;
+    const float gM = std::pow (10.0f, p.midDb / 20.0f), gS = std::pow (10.0f, p.sideDb / 20.0f);
+    const float bl = std::min (1.0f, 1.0f - p.balance), br = std::min (1.0f, 1.0f + p.balance);
+    const float inv = 1.0f / (float) std::max (1, n);
+    float y[PartitionedFir::maxIRs], z[PartitionedFir::maxIRs];
+    for (int i = 0; i < n; ++i)
+    {
+        const float l = L[i], r = stereo ? R[i] : l;
+        mFir.push (0, 0.5f * (l + r), y);
+        sFir.push (0, 0.5f * (l - r), z);
+        const float t = (float) (i + 1) * inv;   // per-block ramps, no zipper noise
+        const float m = (stM + t * (gM - stM)) * y[0];
+        const float s = (stS + t * (gS - stS)) * z[0];
+        const float a = stBl + t * (bl - stBl), b = stBr + t * (br - stBr);
+        L[i] = (m + s) * a;
+        if (stereo) R[i] = (m - s) * b;
+    }
+    stM = gM; stS = gS; stBl = bl; stBr = br;
+}
+
 void StereoTools::process (float* L, float* R, int n, const StereoParams& p, bool apply)
 {
+    if (liveMode) { processLive (L, R, n, p, apply); return; }
+
     const bool filterChanged = ! hasDesign || ! (p.mid == designed.mid) || ! (p.side == designed.side)
                                || std::abs (p.monoHz - designed.monoHz) > 0.05f || p.slope != designed.slope
                                || std::abs (p.airDb - designed.airDb) > 0.01f || std::abs (p.airHz - designed.airHz) > 1.0f;

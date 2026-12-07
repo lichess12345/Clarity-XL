@@ -59,7 +59,7 @@ void MotionStage::processChunk (float* const* chPtr, int nc, int off, int n, con
     const bool active = needsBands (p);
     const float target = active ? 1.0f : 0.0f;
     const float step = 1.0f / (0.02f * (float) rate);     // 20 ms crossfade
-    const int D = (int) bypassDly[0].size();
+    const int D = split.getLatency();   // 0 in LIVE (IIR-only split): the dry path is then undelayed
 
     std::array<float, 4> lvl {}, inc {};
     for (int b = 0; b < 4; ++b)
@@ -86,9 +86,13 @@ void MotionStage::processChunk (float* const* chPtr, int nc, int off, int n, con
         auto& dl = bypassDly[(size_t) c];
         for (int i = 0; i < n; ++i)
         {
-            float& slot = dl[(size_t) dp];
-            const float dry = slot; slot = d[i];
-            if (++dp >= D) dp = 0;
+            float dry = d[i];
+            if (D > 0)
+            {
+                float& slot = dl[(size_t) dp];
+                dry = slot; slot = d[i];
+                if (++dp >= D) dp = 0;
+            }
 
             w = target > w ? std::min (target, w + step) : std::max (target, w - step);
             if (w <= 0.0f) { d[i] = dry; continue; }

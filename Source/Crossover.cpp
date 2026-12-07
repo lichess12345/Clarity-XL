@@ -161,6 +161,37 @@ void BandSplitter::designFromMagnitude (std::vector<float>& h, double sr, int N,
     if (unityDc && std::abs (sum) > 1e-9) for (auto& v : h) v = (float) (v / sum);   // exact unity at DC
 }
 
+void BandSplitter::designMinPhaseFromMagnitude (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag)
+{
+    // 1) log magnitude on a dense grid  2) real cepstrum  3) fold the anti-causal part onto the causal
+    // part  4) exp of the spectrum -> minimum-phase spectrum  5) impulse response, short fade-out
+    const int M = juce::nextPowerOfTwo (8 * N);
+    int fo = 0; while ((1 << fo) < M) ++fo;
+    juce::dsp::FFT f (fo);
+    std::vector<float> buf ((size_t) (2 * M), 0.0f);
+    for (int k = 0; k <= M / 2; ++k)
+        buf[(size_t) (2 * k)] = (float) std::log (std::max (1e-9, mag ((double) k * sr / (double) M)));
+    f.performRealOnlyInverseTransform (buf.data());          // real cepstrum c[n], n = 0..M-1
+    for (int n = 1; n < M / 2; ++n) buf[(size_t) n] *= 2.0f;   // fold: causal part doubled,
+    std::fill (buf.begin() + M / 2 + 1, buf.end(), 0.0f);    //       anti-causal part removed
+    f.performRealOnlyForwardTransform (buf.data());          // log of the min-phase spectrum
+    for (int k = 0; k <= M / 2; ++k)
+    {
+        const double a = std::exp ((double) buf[(size_t) (2 * k)]), ph = buf[(size_t) (2 * k + 1)];
+        buf[(size_t) (2 * k)] = (float) (a * std::cos (ph));
+        buf[(size_t) (2 * k + 1)] = (float) (a * std::sin (ph));
+    }
+    f.performRealOnlyInverseTransform (buf.data());
+    h.assign ((size_t) N, 0.0f);
+    const int fade = std::max (1, N / 8);
+    for (int n = 0; n < N; ++n)
+    {
+        const int t = n - (N - fade);
+        const double w = t <= 0 ? 1.0 : 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (double) t / (double) fade);
+        h[(size_t) n] = (float) (buf[(size_t) n] * w);
+    }
+}
+
 void BandSplitter::designLowpass (std::vector<float>& h, double sr, float fc, int order, int N)
 {
     designFromMagnitude (h, sr, N, [fc, order] (double hz) { return 1.0 / (1.0 + std::pow (hz / (double) fc, (double) order)); }, true);
@@ -200,9 +231,10 @@ void BandSplitter::prepare (double sampleRate, int numChannels, int numX, int fi
     sr = sampleRate > 0 ? sampleRate : 48000.0;
     numCh = std::max (1, numChannels);
     K = std::clamp (numX, 1, maxX);
+    iirOnly = firLength <= 0;
     firLen = std::max (32, firLength);
-    fir.prepare (firLen, block, numCh);
-    D = firLen / 2 + fir.getLatency();
+    fir.prepare (iirOnly ? 32 : firLen, iirOnly ? 32 : block, numCh);
+    D = iirOnly ? 0 : firLen / 2 + fir.getLatency();
     chans.assign ((size_t) numCh, Chan {});
     for (auto& c : chans)
         for (auto& d : c.dly) d.assign ((size_t) std::max (1, D), 0.0f);
@@ -238,6 +270,8 @@ void BandSplitter::setConfig (const Config& in)
     for (int i = 0; i < K && same; ++i) same = near (x[(size_t) i], sorted[(size_t) i]);
     if (same) return;
 
+    if (iirOnly && (c.mode == XoverMode::Linear || c.mode == XoverMode::Mixed))
+        c.mode = XoverMode::MinPhase;   // no FIR available: every crossover is IIR
     int nIIR = 0;
     switch (c.mode)
     {
@@ -249,7 +283,7 @@ void BandSplitter::setConfig (const Config& in)
     irs.resize ((size_t) (K - nIIR));
     for (int j = nIIR; j < K; ++j)
         designLowpass (irs[(size_t) (j - nIIR)], sr, x[(size_t) j], std::clamp (c.slope, 2, 8), firLen);
-    if (! fir.setIRs (irs)) return;   // try again next block
+    if (! iirOnly && ! fir.setIRs (irs)) return;   // try again next block
 
     const bool structureChanged = ! configured || nIIR != numIIR || (c.mode == XoverMode::Analog) != lr2;
     lr2 = c.mode == XoverMode::Analog;
@@ -292,6 +326,12 @@ void BandSplitter::process (const float* const* in, int numChannels, int n, floa
                 b[(size_t) j] = st.lpB[(size_t) j].process (st.lpA[(size_t) j].process (r));
                 r = st.hpB[(size_t) j].process (st.hpA[(size_t) j].process (r));
                 for (int k = 0; k < j; ++k) b[(size_t) k] = st.comp[(size_t) k][(size_t) j].process (b[(size_t) k]);
+            }
+            if (iirOnly)
+            {
+                for (int j = 0; j < m; ++j) bands[j][c][i] = b[(size_t) j];
+                bands[K][c][i] = r;
+                continue;
             }
             fir.push (c, r, y);
 

@@ -155,6 +155,8 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::satOn, 1 },     "Shaper On", true));
     // appended (1.2.0): default 0 keeps every existing project and preset bit-identical
     add (ParamID::masking, "Masking", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
+    // appended (1.3.0)
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::liveMode, 1 }, "Live (Low Latency)", false));
     return { p.begin(), p.end() };
 }
 
@@ -178,7 +180,11 @@ void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 {
     preparedChannels = std::max (1, getTotalNumOutputChannels());
     const int nch = preparedChannels;
-    engine.prepare (sampleRate, samplesPerBlock, nch, 0);
+    const bool live = apvts.getRawParameterValue (ParamID::liveMode)->load() > 0.5f;
+    livePrepared.store (live);
+
+    // LIVE: one short STFT (512 @ 48k), no Multi split. Standard: 2048 + Multi (4096 / 1024).
+    engine.prepare (sampleRate, samplesPerBlock, nch, live ? -2 : 0);
     engineLow.prepare (sampleRate, samplesPerBlock, nch, +1);
     engineHigh.prepare (sampleRate, samplesPerBlock, nch, -1);
 
@@ -186,18 +192,18 @@ void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     split2k.prepare (sampleRate, nch, 1, sampleRate > 100000.0 ? 1024 : (sampleRate > 50000.0 ? 512 : 256), 64);
     clarity::BandSplitter::Config c2; c2.mode = clarity::XoverMode::Linear; c2.slope = 2; c2.hz[0] = 2000.0f;
     split2k.setConfig (c2);
-    const int ds = split2k.getLatency();
-    const int lat = engineLow.getLatencySamples() + ds;
+    const int lat = live ? engine.getLatencySamples() : engineLow.getLatencySamples() + split2k.getLatency();
     padStd.prepare (nch, lat - engine.getLatencySamples());
     padHigh.prepare (nch, engineLow.getLatencySamples() - engineHigh.getLatencySamples());
     dryDelay.prepare (nch, lat);
 
     lowBuf.setSize (nch, samplesPerBlock); highBuf.setSize (nch, samplesPerBlock); dryBuf.setSize (nch, samplesPerBlock);
 
-    chain.prepare (sampleRate, samplesPerBlock, nch);
-    // long FIR for bass mono + M/S EQ (fine resolution down to ~40 Hz)
-    stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), 256);
+    chain.prepare (sampleRate, samplesPerBlock, nch, live);
+    // long FIR for bass mono + M/S EQ (fine resolution down to ~40 Hz); LIVE: minimum phase, short partitions
+    stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), live ? 64 : 256, live);
     const int stereoLat = stereo.getLatency();
+    cleanWasOn = false;   // engines start empty: warm up with dry, then fade in
     dryTotal.prepare (nch, lat + chain.getLatencySamples() + stereoLat);
     dryTotalBuf.setSize (nch, samplesPerBlock);
     capture.sampleRate = sampleRate;
@@ -302,9 +308,20 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
     return s;
 }
 
+void ClarityAudioProcessor::handleAsyncUpdate()
+{
+    const double sr = getSampleRate();
+    if (sr <= 0.0) return;
+    suspendProcessing (true);                      // waits for the running block, then blocks the audio callback
+    prepareToPlay (sr, getBlockSize());
+    suspendProcessing (false);
+}
+
 void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    if ((apvts.getRawParameterValue (ParamID::liveMode)->load() > 0.5f) != livePrepared.load())
+        triggerAsyncUpdate();                      // keeps running in the old mode until re-prepared
     const int nch = std::min (buffer.getNumChannels(), preparedChannels);
     for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
@@ -336,7 +353,7 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // When it is switched back on the engines restart from silence and fade in once they are filled.
     if (cleanOn && ! ep.bypass)
     {
-        if (! cleanWasOn) { engine.reset(); engineLow.reset(); engineHigh.reset(); cleanFade = -(engineLow.getLatencySamples() + split2k.getLatency()); }
+        if (! cleanWasOn) { engine.reset(); engineLow.reset(); engineHigh.reset(); cleanFade = -cleanWarmup(); }
         processClean (buffer, nch, n, ep, true);
         if (cleanFade < fadeLen)   // warm-up: dry until the engines are filled, then a short crossfade
         {
@@ -391,7 +408,7 @@ void ClarityAudioProcessor::processClean (juce::AudioBuffer<float>& buffer, int 
     engineParams.outputDb = 0.0f;                 // output gain is applied at the very end
     engineParams.bypass = false;
     if (! cleanOn) engineParams.delta = false;
-    const int mode = (int) apvts.getRawParameterValue (ParamID::resolution)->load();
+    const int mode = livePrepared.load() ? 0 : (int) apvts.getRawParameterValue (ParamID::resolution)->load();
     activeMode.store (mode);
 
     if (mode == 0)

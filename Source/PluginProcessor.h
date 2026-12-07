@@ -59,6 +59,7 @@ namespace ParamID
     inline constexpr const char* sideVol    = "sideVolume";
     inline constexpr const char* stereoOn   = "stereoOn";
     inline constexpr const char* masking    = "cleanMasking";   // added in 1.2.0
+    inline constexpr const char* liveMode   = "liveMode";       // added in 1.3.0
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut
@@ -82,7 +83,8 @@ struct Preset
     std::vector<std::pair<juce::String, float>> values;   // real (unnormalised) values
 };
 
-class ClarityAudioProcessor : public juce::AudioProcessor
+class ClarityAudioProcessor : public juce::AudioProcessor,
+                              private juce::AsyncUpdater
 {
 public:
     ClarityAudioProcessor();
@@ -146,6 +148,9 @@ public:
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
     bool isRenderingOffline() const noexcept { return renderingNow.load(); }
+    // LIVE: low-latency configuration (short CLEAN window, no oversampling, minimum-phase
+    // filters) for tracking and live use. Switching re-prepares the DSP and reports the new latency.
+    bool isLivePrepared() const noexcept { return livePrepared.load(); }
 
     static const std::vector<Preset>& presets();
 
@@ -159,6 +164,8 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    void handleAsyncUpdate() override;        // LIVE switched: re-prepare on the message thread
+    std::atomic<bool> livePrepared { false };
     // Standard: one STFT (2048 @ 48k). Multi: 4096 below 2 kHz + 1024 above (less pre-echo on
     // highs/transients, finer bass resolution). Latency is constant (the 4096 engine) in both modes.
     clarity::SpectralEngine engine, engineLow, engineHigh;
@@ -170,6 +177,8 @@ private:
     clarity::StereoTools stereo;               // Utility-style stereo + Mid/Side EQ + air band (linear phase)
     // CLEAN switched back on: engines restart, dry until filled, then a short crossfade
     bool cleanWasOn = true; int cleanFade = 1 << 30; static constexpr int fadeLen = 1024;
+    int cleanWarmup() const noexcept { return livePrepared.load() ? engine.getLatencySamples()
+                                                                  : engineLow.getLatencySamples() + split2k.getLatency(); }
     // processing stages (in signal order)
     void processClean (juce::AudioBuffer<float>&, int nch, int n, const clarity::EngineParams&, bool cleanOn);
     void removeDc (juce::AudioBuffer<float>&, int nch, int n);

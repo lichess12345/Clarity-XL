@@ -7,6 +7,8 @@
 // The FIR part is complementary (bands = differences of low-passes), so the band sum
 // is always exact: a pure delay (linear) or delay + allpass (IIR crossovers).
 // Latency is constant (FIR centre + partition) in every mode, so switching never moves PDC.
+// IIR-only (LIVE): prepare with firLength 0 -> no FIR, zero latency; Linear and Mixed fall back
+// to MinPhase (Analog stays Analog).
 
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -96,7 +98,7 @@ public:
         int slope = 4;          // FIR magnitude order: 2 / 4 / 8 (12 / 24 / 48 dB/oct)
     };
 
-    // numX crossovers -> numX+1 bands. firLength / block decide the FIR latency.
+    // numX crossovers -> numX+1 bands. firLength / block decide the FIR latency (0 = IIR only).
     void prepare (double sampleRate, int numChannels, int numX, int firLength, int block);
     int  getLatency() const noexcept { return D; }
     int  getNumBands() const noexcept { return K + 1; }
@@ -109,6 +111,9 @@ public:
     static void designLowpass (std::vector<float>& h, double sr, float fc, int order, int N);
     // generic linear-phase FIR from a zero-phase magnitude response (Hann window, centre N/2)
     static void designFromMagnitude (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag, bool unityDc);
+    // minimum-phase FIR with the same magnitude (homomorphic / real-cepstrum method): no pre-ringing,
+    // almost no delay - used by LIVE mode instead of the linear-phase design
+    static void designMinPhaseFromMagnitude (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag);
     static void designBiquads (Biquad& lp, Biquad& lp2, Biquad& hp, Biquad& hp2, Biquad& ap, double sr, float fc, bool lr2);
 
 private:
@@ -122,6 +127,7 @@ private:
     double sr = 48000.0;
     int K = 3, D = 0, numCh = 2, firLen = 2048, numIIR = 0;
     bool lr2 = false;
+    bool iirOnly = false;
     Config cfg; bool configured = false;
     std::array<float, maxX> sorted {};
     PartitionedFir fir;
