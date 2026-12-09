@@ -55,8 +55,11 @@ struct ShapeBand
     int   dynModel = 0;        // mmc::CompressorType: Digital, VCA, FET, Opto, Tube, PWM
     float dynThrDb = -18.0f;
     float dynRatio = 2.0f;
+    float dynUpRatio = 2.0f;   // 1.5.1: ratio of the upward branch in DUAL (down and up set separately)
     float dynAttMs = 10.0f;
     float dynRelMs = 120.0f;
+    bool  dynAutoAtt = false;  // 1.5.1: attack follows the material (fast on sharp onsets, slow on sustained sounds)
+    bool  dynAutoRel = false;  // 1.5.1: program dependent release
     // Harmonics (the single harmonics control, 1.5): 0 odd (symmetric curve), 1 even only, 2 both (asymmetric curve).
     // The processor derives 'asym' from it; only "even" needs the twin shaper.
     int   harm = 0;
@@ -155,6 +158,7 @@ private:
         std::array<float, 2> dryPrev {};      // one-sample delay of the dry band
         std::array<float, 2> inPrev {};       // one-sample delay of the shaper input (after the dynamics)
         float maskPrev = 0.0f;
+        double crestPeak = 0.0, crestRms = 0.0;   // crest-factor detector for auto attack / release (1.5.1)
         TransientCore tc;                     // transient / sustain analysis + attack / sustain gain (linked)
     };
     std::array<HubState, 3> hub {};

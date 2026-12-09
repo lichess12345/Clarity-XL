@@ -176,6 +176,11 @@ int main() {
         const double d1 = rmsDb (o1,a,b) - rmsDb (ref1,a,b), d2 = rmsDb (o2,a,b) - rmsDb (ref2,a,b);
         const bool ok = d1 < -9 && d1 > -16 && d2 > 5 && d2 < 11;
         std::printf("hub dynamics: downward 4:1 @ -24 dB on -6 dBFS: %+.1f dB, upward 2:1 on -40 dBFS: %+.1f dB %s\n", d1, d2, ok?"OK":"FAIL"); fails += ok?0:1;
+        // DUAL with separate ratios (1.5.1): down 4:1 + up 2:1 at once gives each branch on its own signal
+        ShaperParams dual = down; dual.band[1].dynDir = 2; dual.band[1].dynRatio = 4; dual.band[1].dynUpRatio = 2;
+        const double e1 = rmsDb (runHub (loud, loud, dual, 0).first,a,b) - rmsDb (ref1,a,b), e2 = rmsDb (runHub (soft, soft, dual, 0).first,a,b) - rmsDb (ref2,a,b);
+        const bool okD = std::abs (e1 - d1) < 0.3 && std::abs (e2 - d2) < 0.3;
+        std::printf("hub dynamics DUAL (down 4:1 + up 2:1 at once): loud %+.1f dB, soft %+.1f dB %s\n", e1, e2, okD?"OK":"FAIL"); fails += okD?0:1;
     }
     {   // harmonics (single control): odd = symmetric, even = even only (twin shaper), both = asymmetric
         auto x = sine (1000, 0.4);
@@ -209,6 +214,26 @@ int main() {
         const bool ok = dMid > 2.0 && std::abs (dLow) < 0.5;   // the rest is the 60 Hz leaking through the crossover slope
         std::printf("hub transient per band: mid attack +100 %% -> mid drum onset %+.1f dB, low drum body %+.2f dB %s\n", dMid, dLow, ok?"OK":"FAIL");
         fails += ok?0:1;
+    }
+    {   // 1.5.1 auto release: after a short loud burst the quiet part recovers faster; auto attack catches sharp onsets
+        std::vector<float> X ((size_t) sr * 2, 0.0f);
+        for (double t0 = 0.25; t0 < 1.8; t0 += 0.4) { const size_t a=(size_t)(t0*sr);
+            for (size_t i=0;i<(size_t)(0.35*sr) && a+i<X.size();++i) X[a+i]=(float)((i < (size_t)(0.005*sr) ? 0.8 : 0.01)*std::sin(2*M_PI*1000*i/sr)); }
+        int lat = 0; { ShaperStage t; t.prepare (sr, 512, 2, 2048, 256, false); lat = t.getLatency(); }
+        auto win = [&] (const std::vector<float>& v, double from, double to) { double e=0; size_t c=0;
+            for (double t0 = 0.65; t0 < 1.8; t0 += 0.4) for (size_t i=(size_t)((t0+from)*sr)+(size_t)lat; i<(size_t)((t0+to)*sr)+(size_t)lat && i<v.size(); ++i) { e+=(double)v[i]*v[i]; ++c; }
+            return 10*std::log10(e/std::max<size_t>(c,1)+1e-30); };
+        ShaperParams fixed; fixed.band[1].dynOn = true; fixed.band[1].dynThrDb = -30; fixed.band[1].dynRatio = 8; fixed.band[1].dynAttMs = 30; fixed.band[1].dynRelMs = 200;
+        ShaperParams fastA = fixed; fastA.band[1].dynAttMs = 1;      // release comparison: both catch the burst
+        ShaperParams autoR = fastA; autoR.band[1].dynAutoRel = true;
+        ShaperParams autoA = fixed; autoA.band[1].dynAutoAtt = true;
+        const auto ref = runHub (X, X, ShaperParams{}, 0).first, oF = runHub (X, X, fixed, 0).first, oFa = runHub (X, X, fastA, 0).first;
+        const auto oR = runHub (X, X, autoR, 0).first, oA = runHub (X, X, autoA, 0).first;
+        const double recF = win (oFa,0.02,0.08) - win (ref,0.02,0.08), recR = win (oR,0.02,0.08) - win (ref,0.02,0.08);
+        const double onF = win (oF,0,0.004) - win (ref,0,0.004), onA = win (oA,0,0.004) - win (ref,0,0.004);
+        const bool ok = recR > recF + 2.0 && onA < onF - 1.5;
+        std::printf("dynamics auto release: quiet part after a burst %.1f dB (fixed 200 ms) -> %.1f dB (auto); auto attack onset %.1f dB (fixed 30 ms) -> %.1f dB (auto) %s\n",
+                    recF, recR, onF, onA, ok?"OK":"FAIL"); fails += ok?0:1;
     }
     {   // matrix: mid only leaves the side signal untouched and vice versa
         auto L = sine (1000, 0.4), R = sine (1000, 0.25, 0.9);
