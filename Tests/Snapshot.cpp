@@ -15,6 +15,19 @@ static int procTest()
     auto errVsDelayed = [&] (const std::vector<float>& o, int lat, double f) { double e = 0; for (size_t i = (size_t) lat + 20000; i < o.size(); ++i) e = std::max (e, std::abs (o[i] - 0.25 * std::sin (2 * M_PI * f * (double) (i - (size_t) lat) / sr))); return e; };
     auto level = [&] (const std::vector<float>& o, double f) { double c = 0, s2 = 0; size_t n0 = o.size() / 2; for (size_t i = n0; i < o.size(); ++i) { c += o[i] * std::cos (2 * M_PI * f * i / sr); s2 += o[i] * std::sin (2 * M_PI * f * i / sr); } return 20 * std::log10 (std::sqrt (c * c + s2 * s2) / (o.size() - n0) * 2); };
     std::vector<float> o; int lat = 0;
+    {   // 1.5.8: OUT CLIP ceiling is final - Auto Gain and Volume Out after it must not exceed it
+        auto peakDb = [&] (const std::vector<float>& v) { float m = 0; for (size_t i = v.size() / 2; i < v.size(); ++i) m = std::max (m, std::abs (v[i])); return 20 * std::log10 (m + 1e-12f); };
+        double worst = -100;
+        for (int mode : { 0, 1 })
+            for (float outDb : { 0.0f, 6.0f })
+            {
+                run ([&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::satOn, 1); setP (p, ParamID::clipOn, 1); setP (p, ParamID::clipMode, (float) mode);
+                                     setP (p, ParamID::clipCeil, -6); setP (p, ParamID::input, 12); setP (p, ParamID::autoGain, 1); setP (p, ParamID::output, outDb); }, 1000, o, lat);
+                worst = std::max (worst, (double) peakDb (o));
+            }
+        std::printf ("out clip is final (auto gain on, Volume Out 0/+6, soft/hard): max peak %.2f dBFS vs ceiling -6 %s\n", worst, worst <= -5.99 ? "OK" : "FAIL");
+        fails += worst <= -5.99 ? 0 : 1;
+    }
     if (std::getenv ("CLARITY_CLIPSTUDY"))   // where should OUT CLIP sit? peak at the output vs. its ceiling (-6 dBFS, input +12 dB = 0 dBFS peaks)
     {
         auto peakDb = [&] (const std::vector<float>& v) { float m = 0; for (size_t i = v.size() / 2; i < v.size(); ++i) m = std::max (m, std::abs (v[i])); return 20 * std::log10 (m + 1e-12f); };

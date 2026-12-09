@@ -38,6 +38,8 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 **De-Click** (right panel since 1.5.2; new in 1.4.0, off by default, constant latency ≈ 8 ms):
 a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. A candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter. Factory preset **AI Snap Fix (De-Click)**.
 
+**What's new in 1.5.8:** the **OUT CLIP ceiling is now final**. Measured before: with Auto Gain on (default) the output went up to 5.8 dB above the ceiling, Volume Out +3 dB added 3 dB (Stereo / Auto Gain / Volume Out come after the shaper). Now a guard at the very end of the chain enforces the same ceiling (no extra latency; Soft = knee only in the top 1 dB, Hard = clamp); the oversampled clipper in the shaper still does the shaping. Test: `--proctest` ("out clip is final"), study: `CLARITY_CLIPSTUDY=1 ClaritySnapshot --proctest`.
+
 **What's new in 1.5.7:** **user manual** as PDF (14 pages, screenshots of every tab, quick-start recipes, signal flow, every control explained, appendix with all parameters generated from the plugin) - in `docs/` and in every release zip. Rebuild: `python3 docs/build_manual.py <ClaritySnapshot>`.
 
 **What's new in 1.5.6:** the per-band transient box is called **TRANSIENT SHAPER** (generic term; "Transient Designer" is a trademark of SPL). Brand names removed from tooltips (air band).

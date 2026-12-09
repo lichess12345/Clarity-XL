@@ -3,7 +3,7 @@
 Signal flow (all stages latency-aligned, total latency constant for every setting):
 
 ```
-input ─► Volume In ─► CLEAN (STFT engine[s]) ─► DE-CLICK ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out
+input ─► Volume In ─► CLEAN (STFT engine[s]) ─► DE-CLICK ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out ─► OUT CLIP guard (1.5.8, `finalCeiling`)
   │                                              │                                (FIR, M/S)
   └─► dryTotal delay (bit-exact bypass) ─────────┴── Resynthesis (oversampled lane)
                                                      Motion (base rate, BandSplitter)
