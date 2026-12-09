@@ -25,10 +25,16 @@ Built with JUCE 8 (C++17), CMake. Windows VST3 + Standalone (Linux builds for te
 
 Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase filters + the 4096 STFT); the host compensates it.
 
-**LIVE mode** (header button, new in 1.3.0): ≈ 12 ms at 48 kHz for tracking and live playing. CLEAN uses one 512-pt STFT, oversampling is off, band filters run as IIR (minimum phase) and the Stereo / M/S EQ / air band become one minimum-phase FIR per channel with the same magnitude response (64-sample partitions). Resolution and oversampling are fixed while LIVE is on; switching re-prepares the DSP and reports the new latency to the host.
+**LIVE mode** (header button, new in 1.3.0): ≈ 15 ms at 48 kHz (1.5.0, incl. TRANSIENT look-ahead and 2x IIR oversampling) for tracking and live playing. CLEAN uses one 512-pt STFT, oversampling is off, band filters run as IIR (minimum phase) and the Stereo / M/S EQ / air band become one minimum-phase FIR per channel with the same magnitude response (64-sample partitions). Resolution and oversampling are fixed while LIVE is on; switching re-prepares the DSP and reports the new latency to the host.
 
-**TRANSIENT tab** (new in 1.4.0, off by default, +5.9 ms constant latency):
-- **De-Click** for the metallic "snaps" AI codecs put on syllable onsets: a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. Amount, Sensitivity, click counter.
+**Latency and anti-aliasing (1.5.0):** total latency at 48 kHz 204 -> 156 ms, LIVE 18 -> 15 ms.
+- CLEAN uses an asymmetric analysis/synthesis window pair (Mauler & Martin 2007): the analysis window keeps the full FFT length (same frequency resolution), the synthesis window covers only its last half, so the STFT latency is halved (89 -> 47 ms in Multi). Perfect reconstruction (null test -138 dB).
+- LIVE now oversamples Resynthesis and Shaper 2x with a polyphase IIR half-band (5 samples): hard-clip alias rejection 49 -> 81 dB.
+- Linear-phase FIR partitions 256 -> 128 samples (-8 ms at the same CPU).
+- SIMD dot product (SSE2 / NEON) for the de-click FIR and the true-peak interpolator.
+
+**TRANSIENT tab** (new in 1.4.0, off by default, +8.4 ms constant latency since 1.5.0):
+- **De-Click** for the metallic "snaps" AI codecs put on syllable onsets: a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. Since 1.5.0 a candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter.
 - **Transient Shaper**: Attack / Sustain +-100 %, stereo linked, 0.5 ms look-ahead. Both at 0 = bit-exact.
 - New factory preset **AI Snap Fix (De-Click)**.
 
