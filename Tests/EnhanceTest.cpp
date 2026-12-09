@@ -86,8 +86,8 @@ int main() {
     for (int mode = 0; mode < 4; ++mode) { double worst=0; for (double f : {60.0,150.0,400.0,1200.0,3000.0,6000.0,12000.0}) { MotionParams mp; mp.filter.mode=(XoverMode)mode; mp.band[1].lean=0.002f; auto L=std::get<0>(runM(f,mp,2)); worst=std::max(worst,std::abs(tone(L,f,sr)+10.46)); }
       std::printf("motion band split %-8s flatness: %.3f dB %s\n", mn[mode], worst, worst<0.1?"OK":"FAIL"); fails += worst<0.1?0:1; }
     // ---- Shaper ----
-    auto runS = [&] (double f, double amp, ShaperParams sp, int lane, int nch = 1, int secs = 2) {
-        ShaperStage st; st.prepare (sr, 512, nch, 2048, 256); juce::AudioBuffer<float> buf (nch, 512); std::vector<float> out;
+    auto runS = [&] (double f, double amp, ShaperParams sp, int lane, int nch = 1, int secs = 2, bool live = false) {
+        ShaperStage st; st.prepare (sr, 512, nch, 2048, 256, live); juce::AudioBuffer<float> buf (nch, 512); std::vector<float> out;
         for (int b = 0; b < (int) (secs * sr / 512); ++b) { for (int i=0;i<512;++i) for (int c=0;c<nch;++c) buf.setSample(c,i,(float)(amp*std::sin(2*M_PI*f*(b*512+i)/sr)));
             st.process (buf.getArrayOfWritePointers(), nch, 512, sp, lane); for (int i=0;i<512;++i) out.push_back (buf.getSample(0,i)); }
         return std::make_pair (out, st.getLatency()); };
@@ -133,6 +133,13 @@ int main() {
         const double rej = tone(o,9000,sr)-tone(o,21000,sr);
         std::printf("%s alias @21 kHz, %dx (ADAA2): %.1f dB below the fundamental %s\n", adaaCurve==2?"hard clip":"tanh", 1<<lane, rej, rej>need?"OK":"FAIL");
         fails += rej>need?0:1; }
+    {   // 1.5.0: LIVE now runs the shaper at 2x with a polyphase IIR half-band (before: no oversampling)
+        ShaperParams sp; sp.band[2].on=true; sp.band[2].curve=Curve::HardClip; sp.band[2].driveDb=12; sp.xoverHz={150,2500};
+        auto [o1, l1] = runS (9000, 0.5, sp, 0, 1, 2, true);
+        auto [o2, l2] = runS (9000, 0.5, sp, 1, 1, 2, true);
+        const double r1 = tone(o1,9000,sr)-tone(o1,21000,sr), r2 = tone(o2,9000,sr)-tone(o2,21000,sr);
+        std::printf("LIVE hard clip alias @21 kHz: 1x %.1f dB -> 2x IIR %.1f dB, latency %d samples %s\n", r1, r2, l2, (r2 > r1 + 15 && l2 < 16) ? "OK" : "FAIL");
+        fails += (r2 > r1 + 15 && l2 < 16) ? 0 : 1; }
     for (int lane : {0, 1}) for (double f : {12000.0, 16000.0, 20000.0}) {   // an active band below its ceiling must stay flat
         ShaperParams sp; sp.band[2].on=true; sp.band[2].curve=Curve::SoftClip; sp.xoverHz={150,2500};
         ShaperParams off; auto o=runS(f,0.05,sp,lane).first, r=runS(f,0.05,off,lane).first;

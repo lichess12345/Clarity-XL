@@ -6,6 +6,9 @@
 // they also compile in 64-bit MSVC and stay readable.
 
 #include <cstddef>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+  #include <arm_neon.h>
+#endif
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   #define CLARITY_X86 1
   #include <immintrin.h>
@@ -91,6 +94,37 @@ inline void cmac (float* __restrict dr, float* __restrict di, const float* __res
 #else
     cmacScalar (dr, di, xr, xi, hr, hi, 0, n);
 #endif
+}
+
+// Dot product of two float arrays (FIR taps). SSE2 on x86-64, NEON on ARM, scalar elsewhere.
+// Four partial sums: the result differs from a strictly sequential sum only in rounding.
+inline float dot (const float* __restrict a, const float* __restrict b, int n) noexcept
+{
+    int k = 0;
+    float sum = 0.0f;
+#if CLARITY_X86
+    __m128 acc0 = _mm_setzero_ps(), acc1 = _mm_setzero_ps();
+    for (; k + 8 <= n; k += 8)
+    {
+        acc0 = _mm_add_ps (acc0, _mm_mul_ps (_mm_loadu_ps (a + k),     _mm_loadu_ps (b + k)));
+        acc1 = _mm_add_ps (acc1, _mm_mul_ps (_mm_loadu_ps (a + k + 4), _mm_loadu_ps (b + k + 4)));
+    }
+    acc0 = _mm_add_ps (acc0, acc1);
+    alignas (16) float t[4];
+    _mm_store_ps (t, acc0);
+    sum = (t[0] + t[1]) + (t[2] + t[3]);
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__)
+    float32x4_t acc0 = vdupq_n_f32 (0.0f), acc1 = vdupq_n_f32 (0.0f);
+    for (; k + 8 <= n; k += 8)
+    {
+        acc0 = vmlaq_f32 (acc0, vld1q_f32 (a + k),     vld1q_f32 (b + k));
+        acc1 = vmlaq_f32 (acc1, vld1q_f32 (a + k + 4), vld1q_f32 (b + k + 4));
+    }
+    acc0 = vaddq_f32 (acc0, acc1);
+    sum = (vgetq_lane_f32 (acc0, 0) + vgetq_lane_f32 (acc0, 1)) + (vgetq_lane_f32 (acc0, 2) + vgetq_lane_f32 (acc0, 3));
+#endif
+    for (; k < n; ++k) sum += a[k] * b[k];
+    return sum;
 }
 
 } // namespace clarity::simd

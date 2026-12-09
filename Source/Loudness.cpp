@@ -1,4 +1,5 @@
 #include "Loudness.h"
+#include "SimdMath.h"
 #include <algorithm>
 #include <cmath>
 
@@ -90,10 +91,7 @@ float LoudnessMeter::truePeakSample (int ch, float x) noexcept
     float peak = std::abs (x);
     for (int p = 0; p < tpPhases; ++p)
     {
-        const float* c = tpCoef[(size_t) p].data();
-        float acc = 0.0f;
-        for (int k = 0; k < tpTaps; ++k) acc += c[k] * xs[k];
-        peak = std::max (peak, std::abs (acc));
+        peak = std::max (peak, std::abs (simd::dot (tpCoef[(size_t) p].data(), xs, tpTaps)));
     }
     return peak;
 }

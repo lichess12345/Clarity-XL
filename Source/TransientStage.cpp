@@ -1,4 +1,5 @@
 #include "TransientStage.h"
+#include "SimdMath.h"
 #include <algorithm>
 #include <cmath>
 
@@ -78,10 +79,7 @@ float TransientStage::firLow (DeclickChannel& c, float x) noexcept
     c.firPos = (c.firPos == 0 ? firLen : c.firPos) - 1;
     c.firHist[(size_t) c.firPos] = x;
     c.firHist[(size_t) c.firPos + (size_t) firLen] = x;
-    const float* xs = c.firHist.data() + c.firPos;   // xs[k] = x[n - k]
-    float acc = 0.0f;
-    for (int k = 0; k < firLen; ++k) acc += fir[(size_t) k] * xs[k];
-    return acc;
+    return simd::dot (fir.data(), c.firHist.data() + c.firPos, firLen);   // history[k] = x[n - k]
 }
 
 void TransientStage::declick (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept
