@@ -197,6 +197,10 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
         add (ParamID::sp (b, "DynUpRatio"), bn + " Upward Ratio (Dual)", { 1.0f, 20.0f, 0.01f, 0.4f }, 2.0f,
              [] (float v, int) { return "1:" + String (v, v < 10.0f ? 1 : 0); });
     }
+    // appended (1.5.2): upward floor - below it the upward lift fades out (no noise / silence pumped up)
+    for (int b = 0; b < 3; ++b)
+        add (ParamID::sp (b, "DynFloor"), String (sName[b]) + " Upward Floor", { -90.0f, -20.0f, 0.1f }, -60.0f,
+             [] (float v, int) { return String (v, 0) + " dB"; });
     return { p.begin(), p.end() };
 }
 
@@ -347,6 +351,7 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
         sb.dynAttMs = v (ParamID::sp (b, "DynAtt")); sb.dynRelMs = v (ParamID::sp (b, "DynRel"));
         sb.dynAutoAtt = v (ParamID::sp (b, "DynAutoAtt")) > 0.5f; sb.dynAutoRel = v (ParamID::sp (b, "DynAutoRel")) > 0.5f;
         sb.dynUpRatio = v (ParamID::sp (b, "DynUpRatio"));
+        sb.dynFloorDb = v (ParamID::sp (b, "DynFloor"));
         sb.harm = juce::roundToInt (v (ParamID::sp (b, "Harm")));
         sb.asym = sb.harm != 0;
         sb.trAttack = v (ParamID::sp (b, "TrAtk")); sb.trSustain = v (ParamID::sp (b, "TrSus"));

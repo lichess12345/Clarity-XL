@@ -55,6 +55,7 @@ struct ShapeBand
     int   dynModel = 0;        // mmc::CompressorType: Digital, VCA, FET, Opto, Tube, PWM
     float dynThrDb = -18.0f;
     float dynRatio = 2.0f;
+    float dynFloorDb = -60.0f; // 1.5.2: upward floor - the lift fades out over 12 dB below it
     float dynUpRatio = 2.0f;   // 1.5.1: ratio of the upward branch in DUAL (down and up set separately)
     float dynAttMs = 10.0f;
     float dynRelMs = 120.0f;

@@ -181,6 +181,14 @@ int main() {
         const double e1 = rmsDb (runHub (loud, loud, dual, 0).first,a,b) - rmsDb (ref1,a,b), e2 = rmsDb (runHub (soft, soft, dual, 0).first,a,b) - rmsDb (ref2,a,b);
         const bool okD = std::abs (e1 - d1) < 0.3 && std::abs (e2 - d2) < 0.3;
         std::printf("hub dynamics DUAL (down 4:1 + up 2:1 at once): loud %+.1f dB, soft %+.1f dB %s\n", e1, e2, okD?"OK":"FAIL"); fails += okD?0:1;
+        // UP FLOOR (1.5.2): -40 dBFS sits above the default floor (-60) -> lifted as before; with the floor at -30
+        // the level is 10 dB below it -> lift almost gone; a -80 dBFS noise floor is not lifted with the default
+        ShaperParams fl = up; fl.band[1].dynFloorDb = -30;
+        const double f1 = rmsDb (runHub (soft, soft, fl, 0).first,a,b) - rmsDb (ref2,a,b);
+        auto hiss = sine (1000, 0.0001); const auto refH = runHub (hiss, hiss, ShaperParams{}, 0).first;
+        const double f2 = rmsDb (runHub (hiss, hiss, up, 0).first,a,b) - rmsDb (refH,a,b);
+        const bool okF = f1 < 2.0 && f1 >= -0.01 && std::abs (f2) < 0.1;
+        std::printf("hub UP FLOOR: -40 dBFS with floor -30: %+.1f dB (was %+.1f), -80 dBFS with floor -60: %+.2f dB %s\n", f1, d2, f2, okF?"OK":"FAIL"); fails += okF?0:1;
     }
     {   // harmonics (single control): odd = symmetric, even = even only (twin shaper), both = asymmetric
         auto x = sine (1000, 0.4);

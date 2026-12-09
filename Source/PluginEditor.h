@@ -237,7 +237,7 @@ private:
     std::array<int, 8> last {};
 };
 
-// DE-CLICK strip in the CLEAN tab (AI syllable snaps). 1.5: the transient shaper moved into the MATRIX (per band).
+// DE-CLICK section of the right panel (AI syllable snaps; 1.5.2: moved from under the CLEAN graph). 1.5: the transient shaper moved into the MATRIX (per band).
 class TransientPanel : public juce::Component, private juce::Timer
 {
 public:
@@ -285,7 +285,7 @@ private:
     ClarityAudioProcessor& proc;
     struct Col
     {
-        K ms, ts, trAtk, trSus, ratio, upRatio, thr, att, rel, drive, out;
+        K ms, ts, trAtk, trSus, ratio, upRatio, floor, thr, att, rel, drive, out;
         juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" }, autoAtt { "AUTO" }, autoRel { "AUTO" };
         std::unique_ptr<BA> dynOnAtt, satOnAtt, autoAttAtt, autoRelAtt;
         juce::ComboBox model; std::unique_ptr<CA> modelAtt;
@@ -346,7 +346,7 @@ private:
     ReductionGraph graph;
     MotionPanel motionPanel;
     ShaperHub shaperHub;
-    TransientPanel declick;   // CLEAN tab, below the reduction graph
+    TransientPanel declick;   // right panel, between ADVANCED and VOLUME (always visible)
     AnalyzerView analyzer;
     MeterStrip meters;
     juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabAnalyzer { "ANALYZER" };
@@ -377,6 +377,8 @@ private:
     void gang (bool fromInput);
     int shownPreset = -1;
     juce::Rectangle<int> enhanceArea;
+    std::array<juce::Rectangle<int>, 3> eCards;   // 1.5.2: RESYNTHESIS cards LOW | MID/HIGH | AIR
+    int shownAirIdx = -1, shownSubNote = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClarityMainView)
 };
