@@ -82,7 +82,7 @@ static int procTest()
         auto neutral = [&] (ClarityAudioProcessor& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0); };
         run ([&] (auto& p) { live (p); setP (p, ParamID::bypass, 1); }, 1000, o, lat);
         e = errVsDelayed (o, lat, 1000);
-        const bool okB = e < 1e-6 && lat < (int) (0.020 * sr);   // 12 ms + 5.9 ms TRANSIENT look-ahead (1.4.0)
+        const bool okB = e < 1e-6 && lat < (int) (0.020 * sr);   // LIVE incl. TRANSIENT look-ahead
         std::printf ("LIVE bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, okB ? "OK" : "FAIL"); fails += okB ? 0 : 1;
         double worst = 0;
         for (double f : { 40.0, 80.0, 500.0, 2100.0, 6000.0, 12000.0, 18000.0 }) {

@@ -768,7 +768,7 @@ static void styleBox (juce::ComboBox& b)
     b.setColour (juce::ComboBox::outlineColourId, ClarityColours::panelLine);
     b.setColour (juce::ComboBox::textColourId, ClarityColours::text);
 }
-static void dim (juce::Component& c, bool on) { c.setEnabled (on); c.setAlpha (on ? 1.0f : 0.3f); }
+static void dim (juce::Component& c, bool on) { c.setEnabled (on); c.setAlpha (on ? 1.0f : 0.5f); }   // 0.5: still readable
 
 FilterControls::FilterControls (ClarityAudioProcessor& p) : proc (p)
 {
@@ -1220,7 +1220,7 @@ void TransientPanel::paint (juce::Graphics& g)
     block (dcArea, "DE-CLICK",
            "Finds the metallic 'snaps' that AI codecs put on syllable onsets (b, d, k, t, p): short bursts above 2.5 kHz, "
            "0.5-3 ms long, many times louder than the moment before. Only that short high part is lowered; "
-           "bass, mids and longer sounds (hi-hats, s) stay bit-exact.", accent, dcIsOn);
+           "bass, mids, longer sounds (hi-hats, s) and real drum hits (the bass rises too) stay bit-exact.", accent, dcIsOn);
     block (tsArea, "TRANSIENT SHAPER",
            "Attack makes onsets punchier (or softer), Sustain makes tails longer (or drier). "
            "Brings back drums and piano hits that AI generation smeared. Both at 0 = bit-exact.", accent2, tsIsOn);
@@ -1230,7 +1230,8 @@ void TransientPanel::paint (juce::Graphics& g)
     g.drawText ("Clicks fixed: " + juce::String (std::max (0, shownClicks)), dcArea.reduced (12, 10).removeFromBottom (18),
                 juce::Justification::centredRight);
     g.setColour (textDim);
-    g.drawText ("Latency +" + juce::String (proc.getSampleRate() > 0 ? 5.9 : 5.9, 1) + " ms (always, so switching never shifts the timing)",
+    const double sr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
+    g.drawText ("Latency +" + juce::String (proc.transientLatency() * 1000.0 / sr, 1) + " ms (always, so switching never shifts the timing)",
                 getLocalBounds().reduced (16, 8).removeFromBottom (16), juce::Justification::left);
 }
 
