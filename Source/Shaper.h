@@ -16,6 +16,7 @@
 #include "MotionStage.h"   // FilterCfg
 #include "mmc/Detector.h"
 #include "mmc/GainComputer.h"
+#include "TransientCore.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -56,17 +57,21 @@ struct ShapeBand
     float dynRatio = 2.0f;
     float dynAttMs = 10.0f;
     float dynRelMs = 120.0f;
-    // Harmonics: 0 = as set on the SAT page, 1 odd only, 2 even only, 3 both (asymmetric)
+    // Harmonics (the single harmonics control, 1.5): 0 odd (symmetric curve), 1 even only, 2 both (asymmetric curve).
+    // The processor derives 'asym' from it; only "even" needs the twin shaper.
     int   harm = 0;
+    // Transient shaper per band (1.5, replaces the 1.4 full-band shaper): -1..1 each
+    float trAttack = 0.0f, trSustain = 0.0f;
     // Matrix (Panomatrix style): only the band's delta (processed - dry) is weighted.
     float msBias = 0.0f;       // -1 side only .. 0 L/R .. +1 mid only
     float tsBias = 0.0f;       // -1 sustain only .. 0 full .. +1 transient only
 
     bool hubNeutral() const noexcept
     {
-        return ! dynOn && harm == 0 && std::abs (msBias) < 1e-4f && std::abs (tsBias) < 1e-4f;
+        return ! dynOn && harm != 1 && ! shapesTransients() && std::abs (msBias) < 1e-4f && std::abs (tsBias) < 1e-4f;
     }
-    bool processes() const noexcept { return on || dynOn; }
+    bool shapesTransients() const noexcept { return std::abs (trAttack) > 1e-4f || std::abs (trSustain) > 1e-4f; }
+    bool processes() const noexcept { return on || dynOn || shapesTransients(); }
 };
 
 struct ShaperParams
@@ -150,7 +155,7 @@ private:
         std::array<float, 2> dryPrev {};      // one-sample delay of the dry band
         std::array<float, 2> inPrev {};       // one-sample delay of the shaper input (after the dynamics)
         float maskPrev = 0.0f;
-        float envF = 0.0f, envS = 0.0f;       // transient / sustain analysis (linked)
+        TransientCore tc;                     // transient / sustain analysis + attack / sustain gain (linked)
     };
     std::array<HubState, 3> hub {};
     std::array<std::vector<std::vector<float>>, 3> hubDry, hubMirror;   // [band][ch][lane samples]

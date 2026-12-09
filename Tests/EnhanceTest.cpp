@@ -177,17 +177,38 @@ int main() {
         const bool ok = d1 < -9 && d1 > -16 && d2 > 5 && d2 < 11;
         std::printf("hub dynamics: downward 4:1 @ -24 dB on -6 dBFS: %+.1f dB, upward 2:1 on -40 dBFS: %+.1f dB %s\n", d1, d2, ok?"OK":"FAIL"); fails += ok?0:1;
     }
-    {   // harmonics filter: odd / even / both (tanh, +12 dB drive, 1 kHz, 4x)
+    {   // harmonics (single control): odd = symmetric, even = even only (twin shaper), both = asymmetric
         auto x = sine (1000, 0.4);
-        double h2[4], h3[4];
-        for (int m = 0; m < 4; ++m) {
+        double h2[3], h3[3];
+        for (int m = 0; m < 3; ++m) {
             ShaperParams sp; sp.band[1].on = true; sp.band[1].curve = Curve::Tanh; sp.band[1].driveDb = 12; sp.band[1].harm = m;
-            sp.band[1].asymAmt = 0.6f;
+            sp.band[1].asym = m != 0; sp.band[1].asymAmt = 0.6f;
             auto o = runHub (x, x, sp, 2).first; o.resize ((size_t) sr * 2 - 600);
             h2[m] = tone (o, 2000, sr) - tone (o, 1000, sr); h3[m] = tone (o, 3000, sr) - tone (o, 1000, sr); }
-        const bool ok = h2[1] < -70 && h3[1] > -40 && h2[2] > -50 && h3[2] < h3[1] - 30 && h2[3] > -50 && h3[3] > -40;
-        std::printf("hub harmonics (H2 / H3 rel. fundamental): as set %.0f/%.0f, odd %.0f/%.0f, even %.0f/%.0f, both %.0f/%.0f dB %s\n",
-                    h2[0], h3[0], h2[1], h3[1], h2[2], h3[2], h2[3], h3[3], ok?"OK":"FAIL"); fails += ok?0:1;
+        const bool ok = h2[0] < -70 && h3[0] > -40 && h2[1] > -50 && h3[1] < h3[0] - 30 && h2[2] > -50 && h3[2] > -40;
+        std::printf("hub harmonics (H2 / H3 rel. fundamental): odd %.0f/%.0f, even %.0f/%.0f, both %.0f/%.0f dB %s\n",
+                    h2[0], h3[0], h2[1], h3[1], h2[2], h3[2], ok?"OK":"FAIL"); fails += ok?0:1;
+    }
+    {   // per-band transient shaper: attack on the mid band lifts onsets of a mid drum, a low drum is untouched
+        std::vector<float> D ((size_t) sr * 2, 0.0f), B ((size_t) sr * 2, 0.0f);
+        for (double t0 = 0.25; t0 < 1.9; t0 += 0.5) { const size_t a=(size_t)(t0*sr);
+            for (size_t i=0;i<(size_t)(0.3*sr) && a+i<D.size();++i) { const double e = std::exp(-(double)i/(0.06*sr));
+                D[a+i]=(float)(0.4*e*std::sin(2*M_PI*1000*i/sr));
+                const double fade = std::min (1.0, (double) i / (0.01 * sr));   // soft 10 ms onset: no click energy above the crossover
+                B[a+i]=(float)(0.4*e*fade*fade*std::sin(2*M_PI*60*i/sr)); } }
+        int lat = 0; { ShaperStage t; t.prepare (sr, 512, 2, 2048, 256, false); lat = t.getLatency(); }
+        auto onset = [&] (const std::vector<float>& v) { double e=0; size_t c=0;
+            for (double t0 = 0.75; t0 < 1.9; t0 += 0.5) for (size_t i=(size_t)(t0*sr)+(size_t)lat; i<(size_t)((t0+0.005)*sr)+(size_t)lat; ++i) { e+=(double)v[i]*v[i]; ++c; }
+            return 10*std::log10(e/(double)c+1e-30); };
+        ShaperParams sp; sp.band[1].trAttack = 1.0f;
+        const double dMid = onset (runHub (D, D, sp, 0).first) - onset (runHub (D, D, ShaperParams{}, 0).first);
+        auto body = [&] (const std::vector<float>& v) { double e=0; size_t c=0;   // the low drum's energy (its 60 Hz body)
+            for (double t0 = 0.75; t0 < 1.9; t0 += 0.5) for (size_t i=(size_t)(t0*sr)+(size_t)lat; i<(size_t)((t0+0.2)*sr)+(size_t)lat; ++i) { e+=(double)v[i]*v[i]; ++c; }
+            return 10*std::log10(e/(double)c+1e-30); };
+        const double dLow = body (runHub (B, B, sp, 0).first) - body (runHub (B, B, ShaperParams{}, 0).first);
+        const bool ok = dMid > 2.0 && std::abs (dLow) < 0.5;   // the rest is the 60 Hz leaking through the crossover slope
+        std::printf("hub transient per band: mid attack +100 %% -> mid drum onset %+.1f dB, low drum body %+.2f dB %s\n", dMid, dLow, ok?"OK":"FAIL");
+        fails += ok?0:1;
     }
     {   // matrix: mid only leaves the side signal untouched and vice versa
         auto L = sine (1000, 0.4), R = sine (1000, 0.25, 0.9);

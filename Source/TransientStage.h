@@ -28,9 +28,7 @@ struct TransientParams
     bool  declickOn = false;
     float declickAmount = 0.7f;   // 0..1: how far a click is pulled down towards its surroundings
     float declickSens   = 0.5f;   // 0..1: higher finds smaller clicks
-    bool  shaperOn = false;
-    float attack  = 0.0f;         // -1..1 (= -100 .. +100 %)
-    float sustain = 0.0f;         // -1..1
+    // 1.5: the full-band transient shaper moved into the SHAPER hub (attack / sustain per band)
 };
 
 class TransientStage
@@ -70,16 +68,12 @@ private:
     void declick (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept;
     void detect (DeclickChannel&, int pos, float hp, float lp, float k, float amount) noexcept;
     void writeClickGain (DeclickChannel&, int pos, int endAgo, int len, float g) const noexcept;
-    void shape (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept;
 
     double sr = 48000.0;
-    int firLen = 127, firDelay = 63, look = 168, ramp = 24, maxRun = 144, confirmWait = 120, shLook = 24, latency = 0;
+    int firLen = 127, firDelay = 63, look = 168, ramp = 24, maxRun = 144, confirmWait = 120, latency = 0;
     std::vector<float> fir;
     std::array<DeclickChannel, 2> dc;
-    std::array<Ring, 2> shDelay;
-    // shaper envelopes (linked)
-    float eFast = 0.0f, eSlow = 0.0f, eHold = 0.0f, eShort = 0.0f, shGain = 1.0f;
-    float decayLowPeak = 0, aFastA = 0, aSlowA = 0, rFast = 0, rSlow = 0, rLong = 0, gSmooth = 0, decayFast = 0, refCoef = 0;
+    float decayLowPeak = 0, decayFast = 0, refCoef = 0;
     std::atomic<int> clickCount { 0 };
 };
 

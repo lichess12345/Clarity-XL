@@ -217,8 +217,9 @@ private:
     ClarityAudioProcessor& proc;
     struct Band
     {
-        juce::TextButton on { "ON" }, asym { "ASYM" };
-        std::unique_ptr<BA> onAtt, asymAtt;
+        juce::TextButton on { "ON" };
+        std::array<juce::TextButton, 3> harm { juce::TextButton { "ODD" }, juce::TextButton { "EVEN" }, juce::TextButton { "BOTH" } };
+        std::unique_ptr<BA> onAtt;
         juce::ComboBox curve; std::unique_ptr<CA> curveAtt;
         K drive, ceil, mix, h2, h3, out, asymAmt;
         juce::Rectangle<int> area, curveArea;
@@ -236,7 +237,7 @@ private:
     std::array<int, 8> last {};
 };
 
-// 1.4.0: TRANSIENT tab - onset de-click (AI syllable snaps) + transient shaper
+// DE-CLICK page of the SHAPER hub (AI syllable snaps). 1.5: the transient shaper moved into the MATRIX (per band).
 class TransientPanel : public juce::Component, private juce::Timer
 {
 public:
@@ -252,11 +253,11 @@ private:
     struct K { juce::Slider s; juce::Label l; std::unique_ptr<SA> a; };
     void setupK (K&, const char* id, const juce::String& name, const juce::String& tip);
     ClarityAudioProcessor& proc;
-    juce::TextButton dcOn { "ON" }, tsOn { "ON" };
-    std::unique_ptr<BA> dcOnAtt, tsOnAtt;
-    K dcAmount, dcSens, tsAttack, tsSustain;
-    juce::Rectangle<int> dcArea, tsArea;
-    int shownClicks = -1; std::array<int, 2> lastOn { -1, -1 };
+    juce::TextButton dcOn { "ON" };
+    std::unique_ptr<BA> dcOnAtt;
+    K dcAmount, dcSens;
+    juce::Rectangle<int> dcArea;
+    int shownClicks = -1, lastOn = -1;
 };
 
 // 1.5: MATRIX view of the SHAPER hub - one column per band (after Panomatrix):
@@ -284,7 +285,7 @@ private:
     ClarityAudioProcessor& proc;
     struct Col
     {
-        K ms, ts, ratio, thr, att, rel, drive, out;
+        K ms, ts, trAtk, trSus, ratio, thr, att, rel, drive, out;
         juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" };
         std::unique_ptr<BA> dynOnAtt, satOnAtt;
         juce::ComboBox model; std::unique_ptr<CA> modelAtt;
@@ -311,10 +312,7 @@ private:
     MatrixPanel matrix;
     ShaperPanel sat;
     TransientPanel trans;
-    juce::TextButton subMatrix { "MATRIX" }, subSat { "SAT / CLIP" }, subTrans { "DE-CLICK / TRANSIENT" };
-    juce::Label osL;
-    juce::ComboBox osTarget;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osTargetAtt;
+    juce::TextButton subMatrix { "MATRIX" }, subSat { "SAT / CLIP" }, subTrans { "DE-CLICK" };
 };
 
 class ClarityMainView : public juce::Component, private juce::Timer

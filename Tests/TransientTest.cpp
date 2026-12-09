@@ -1,6 +1,7 @@
 // Offline checks for the 1.4.0 measurement + TRANSIENT stage (no JUCE needed).
 #include "../Source/Loudness.h"
 #include "../Source/TransientStage.h"
+#include "../Source/TransientCore.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -168,30 +169,36 @@ int main()
         char b[160]; std::snprintf (b, sizeof b, "6 broadband transients left alone (clicks %d, max diff %.2g)", clicks, maxDiff);
         check (clicks == 0 && maxDiff < 1e-6, b);
     }
-    {   // shaper: attack +100 % boosts onsets, attack -100 % softens them; zero = bit-exact
+    {   // transient core (1.5: used per band in the SHAPER hub): attack +/-100 % and sustain +100 %; zero = bit-exact
         std::vector<float> drum ((size_t) N, 0.0f);
         for (int b0 = 2400; b0 + 9600 < N; b0 += 24000)
             for (int i = 0; i < 9600; ++i) drum[(size_t) (b0 + i)] = (float) (0.5 * std::exp (-i / 2400.0) * std::sin (2 * pi * 120 * i / sr));
-        auto onsetVsTail = [&] (const std::vector<float>& v, int lat)
+        auto shape = [&] (float a, float su)
         {
-            const int b0 = 24000 + 2400 + lat;
+            TransientCore tc; tc.prepare (sr); auto v = drum;
+            for (auto& x : v) { tc.feed (std::abs (x)); x *= tc.gain (a, su); }
+            return v;
+        };
+        auto onsetVsTail = [&] (const std::vector<float>& v)
+        {
+            const int b0 = 24000 + 2400;
             return rmsDb (v, b0, b0 + 240) - rmsDb (v, b0 + 4800, b0 + 7200);
         };
-        const double ref = onsetVsTail (drum, 0);
+        const double ref = onsetVsTail (drum);
         for (float a : { 1.0f, -1.0f })
         {
-            auto L = drum, R = drum; TransientParams p; p.shaperOn = true; p.attack = a; int lat = 0;
-            runStage (L, R, p, lat);
-            const double d = onsetVsTail (L, lat) - ref;
+            const double d = onsetVsTail (shape (a, 0.0f)) - ref;
             char b[128]; std::snprintf (b, sizeof b, "attack %+.0f %%: onset/tail changes by %+.1f dB", a * 100, d);
             check (a > 0 ? d > 3.0 : d < -3.0, b);
         }
         {
-            auto L = drum, R = drum; TransientParams p; p.shaperOn = true; p.sustain = 1.0f; int lat = 0;
-            runStage (L, R, p, lat);
-            const double d = onsetVsTail (L, lat) - ref;
+            const double d = onsetVsTail (shape (0.0f, 1.0f)) - ref;
             char b[128]; std::snprintf (b, sizeof b, "sustain +100 %%: onset/tail changes by %+.1f dB (tail louder)", d);
             check (d < -3.0, b);
+        }
+        {
+            const auto z = shape (0.0f, 0.0f);
+            check (z == drum, "attack / sustain 0: bit-exact");
         }
     }
     std::printf (failures == 0 ? "TRANSIENT TESTS PASSED\n" : "%d FAILED\n", failures);

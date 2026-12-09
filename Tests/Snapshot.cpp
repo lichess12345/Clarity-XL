@@ -128,6 +128,26 @@ static int procTest()
         const bool okL = std::abs (li + 12.04f) < 0.15f && std::abs (lo + 12.04f) < 0.15f && std::abs (p.outLoud.truePeakDb() + 12.04f) < 0.3f;
         std::printf ("loudness meters (bypass, -12 dBFS sine): in %.2f LUFS, out %.2f LUFS, TP %.2f dBTP %s\n", li, lo, p.outLoud.truePeakDb(), okL ? "OK" : "FAIL"); fails += okL ? 0 : 1;
     }
+    {   // 1.5 migration: a 1.4 state with ASYM on and the full-band transient shaper -> harmonics "Both", attack/sustain on all bands
+        ClarityAudioProcessor p;
+        auto tree = p.apvts.copyState();
+        for (const char* id : { "s1Harm", "s2Harm", "s3Harm", "s1TrAtk", "s2TrAtk", "s3TrAtk", "s1TrSus", "s2TrSus", "s3TrSus" })
+            tree.removeChild (tree.getChildWithProperty ("id", id), nullptr);
+        auto setT = [&tree] (const juce::String& id, float v) { tree.getChildWithProperty ("id", id).setProperty ("value", v, nullptr); };
+        setT (ParamID::sp (1, "Asym"), 1.0f); setT (ParamID::tsOn, 1.0f); setT (ParamID::tsAttack, 0.4f); setT (ParamID::tsSustain, -0.2f);
+        juce::MemoryBlock mb; p.copyXmlToBinary (*tree.createXml(), mb);
+        ClarityAudioProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        auto v = [&q] (const juce::String& id) { return q.apvts.getRawParameterValue (id)->load(); };
+        const bool ok = juce::roundToInt (v ("s2Harm")) == 2 && juce::roundToInt (v ("s1Harm")) == 0
+                     && std::abs (v ("s3TrAtk") - 0.4f) < 1e-4f && std::abs (v ("s1TrSus") + 0.2f) < 1e-4f && v (ParamID::tsOn) < 0.5f;
+        std::printf ("1.4 -> 1.5 state migration (ASYM -> Both, transient shaper -> per band): %s\n", ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
+    }
+    {   // Auto oversampling: factor from the Nyquist target and the sample rate
+        const bool ok = ClarityAudioProcessor::laneForTarget (3, 48000) == 2 && ClarityAudioProcessor::laneForTarget (3, 96000) == 1
+                     && ClarityAudioProcessor::laneForTarget (3, 192000) == 0 && ClarityAudioProcessor::laneForTarget (2, 44100) == 1
+                     && ClarityAudioProcessor::laneForTarget (2, 88200) == 0 && ClarityAudioProcessor::laneForTarget (1, 44100) == 0;
+        std::printf ("Auto oversampling (96k: 4x@48k 2x@96k 1x@192k, 48k: 2x@44.1k 1x@88.2k): %s\n", ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
+    }
     std::printf (fails ? "PROCESSOR TESTS FAILED\n" : "PROCESSOR TESTS PASSED\n");
     return fails;
 }

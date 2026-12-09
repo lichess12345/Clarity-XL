@@ -233,7 +233,7 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
         hubMirror[(size_t) b].assign ((size_t) numCh, std::vector<float> (laneMax, 0.0f));
         hub[(size_t) b].inPrev = {}; hub[(size_t) b].maskPrev = 0.0f;
         auto& h = hub[(size_t) b];
-        h.mirror = {}; h.dryPrev = {}; h.envF = h.envS = 0.0f; h.detRate = 0.0;
+        h.mirror = {}; h.dryPrev = {}; h.tc.reset(); h.detRate = 0.0;
         dynMeter[(size_t) b].store (0.0f);
     }
     hubTmp.assign (laneMax, 0.0f); hubMask.assign (laneMax, 0.0f);
@@ -346,22 +346,20 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
         h.dryPrev[(size_t) c] = prev;
     }
 
-    // transient / sustain mask of the dry band (linked): fast vs. slow envelope -> 0 (sustain) .. 1 (transient).
-    // mask[i] is aligned with the delayed output sample i.
+    // transient / sustain analysis of the dry band (linked): mask 0 (sustain) .. 1 (transient) for the matrix,
+    // plus the per-band attack / sustain shaping in front of the dynamics. mask[i] is aligned with output sample i.
     float* mask = hubMask.data();
+    if (h.tc.rate() != rate) h.tc.prepare (rate);
+    const bool shapeTr = enabled && b.shapesTransients();
+    for (int i = 0; i < n; ++i)
     {
-        const float aF = std::exp (-1.0f / (0.0005f * (float) rate)), rF = std::exp (-1.0f / (0.030f * (float) rate));
-        const float aS = std::exp (-1.0f / (0.015f * (float) rate));
-        for (int i = 0; i < n; ++i)
-        {
-            mask[i] = h.maskPrev;
-            float e = std::abs (x[0][i]);
-            if (nc > 1) e = std::max (e, std::abs (x[1][i]));
-            h.envF = e + (e > h.envF ? aF : rF) * (h.envF - e);
-            h.envS = e + (e > h.envS ? aS : rF) * (h.envS - e);
-            const float ratioDb = 20.0f * std::log10 ((h.envF + 1e-9f) / (h.envS + 1e-9f));
-            h.maskPrev = std::clamp (ratioDb / 6.0f, 0.0f, 1.0f);
-        }
+        mask[i] = h.maskPrev;
+        float e = std::abs (x[0][i]);
+        if (nc > 1) e = std::max (e, std::abs (x[1][i]));
+        h.tc.feed (e);
+        h.maskPrev = h.tc.mask();
+        const float g = h.tc.gain (shapeTr ? b.trAttack : 0.0f, shapeTr ? b.trSustain : 0.0f);
+        if (g != 1.0f) for (int c = 0; c < nc; ++c) x[c][i] *= g;
     }
 
     // dynamics (mmCompressor core), linked, in front of the saturation
@@ -397,13 +395,12 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
 
     // saturation with an optional harmonic filter. A twin shaper fed with -u gives r(-u):
     //   y+ = ud + r(u), y- = -ud + r(-u)   (ud = shaper input one sample back)
-    //   odd only  -> ud + (r(u) - r(-u)) / 2 = (y+ - y-) / 2
     //   even only -> ud + (r(u) + r(-u)) / 2 = ud + (y+ + y-) / 2
+    //   (odd only is simply the symmetric curve, both the asymmetric one: no twin needed)
     const bool sat = enabled && b.on;
     ShapeBand sb = b;
     sb.outDb = 0.0f;
-    if (b.harm == 2 || b.harm == 3) sb.asym = true;   // even harmonics need an asymmetric curve
-    const bool twin = sat && (b.harm == 1 || b.harm == 2);
+    const bool twin = sat && b.harm == 1;   // even only: keep the even part of the asymmetric curve
     for (int c = 0; c < nc; ++c)
     {
         float* xc = x[c];
@@ -416,8 +413,7 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
             for (int i = 0; i < n; ++i) { ud[i] = prev; prev = xc[i]; tw[i] = -xc[i]; }
             shapeBand (xc, n, bst[(size_t) band][(size_t) c], sb, true, rate);    // y+
             shapeBand (tw, n, h.mirror[(size_t) c], sb, true, rate);              // y-
-            if (b.harm == 1) for (int i = 0; i < n; ++i) xc[i] = 0.5f * (xc[i] - tw[i]);
-            else             for (int i = 0; i < n; ++i) xc[i] = ud[i] + 0.5f * (xc[i] + tw[i]);
+            for (int i = 0; i < n; ++i) xc[i] = ud[i] + 0.5f * (xc[i] + tw[i]);
         }
         else
         {
