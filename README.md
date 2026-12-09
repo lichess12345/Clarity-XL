@@ -36,6 +36,8 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 **De-Click** (right panel since 1.5.2; new in 1.4.0, off by default, constant latency ≈ 8 ms):
 a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. A candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter. Factory preset **AI Snap Fix (De-Click)**.
 
+**What's new in 1.5.3:** **Bypass** and **Delta** exclude each other: pressing one switches the other off (before, both could be lit, bypass won and Delta did nothing).
+
 **What's new in 1.5.2:**
 - **UP FLOOR** per band in the MATRIX dynamics (UP and DUAL): below this level quiet parts are no longer lifted; the lift fades out over 12 dB under the floor. Silence, noise and reverb tails stay down (before, the meter showed +18 dB on silence). Default -60 dB. Measured: a -80 dBFS tone gets 0.00 dB lift with the default floor; a -40 dBFS tone gets +8.9 dB with the floor at -60 and 0.0 dB with the floor at -30.
 - **DE-CLICK** moved into the right panel (between ADVANCED and VOLUME), so it is always visible and the CLEAN graph is full height again. The button now reads **ON / OFF** (it showed "ON" while switched off). The header shows the latency and how many clicks were fixed.

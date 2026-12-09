@@ -389,7 +389,11 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     for (auto* b : { &bypassBtn, &deltaBtn }) { b->setClickingTogglesState (true); addAndMakeVisible (*b); }
     bypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamID::bypass, bypassBtn);
     deltaAtt  = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamID::delta, deltaBtn);
-    bypassBtn.setTooltip ("Plugin bypass (latency stays compensated)");
+    // 1.5.3: Bypass and Delta exclude each other (both on = bypass wins and Delta would be lit without effect)
+    auto releaseOther = [this] (const char* id) { if (auto* p = proc.apvts.getParameter (id)) if (p->getValue() > 0.5f) p->setValueNotifyingHost (0.0f); };
+    bypassBtn.onClick = [this, releaseOther] { if (bypassBtn.getToggleState()) releaseOther (ParamID::delta); };
+    deltaBtn.onClick  = [this, releaseOther] { if (deltaBtn.getToggleState())  releaseOther (ParamID::bypass); };
+    bypassBtn.setTooltip ("Plugin bypass (latency stays compensated). Switches Delta off.");
     {
         juce::TextButton* tg[4] = { &cleanTgl, &enhanceTgl, &motionTgl, &satTgl };
         const char* ids[4] = { ParamID::cleanOn, ParamID::enhanceOn, ParamID::motionOn, ParamID::satOn };
@@ -404,7 +408,7 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
             blockAtt[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ids[i], *tg[i]);
         }
     }
-    deltaBtn.setTooltip ("Delta: hear only what Clarity-XL removes");
+    deltaBtn.setTooltip ("Delta: hear only what Clarity-XL removes. Switches Bypass off.");
 
     setupKnob (strength, ParamID::strength, "Strength");
     setupKnob (detail, ParamID::detail, "Detail");
