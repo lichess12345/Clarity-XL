@@ -3,7 +3,7 @@
 Signal flow (all stages latency-aligned, total latency constant for every setting):
 
 ```
-input ─► Volume In ─► CLEAN (STFT engine[s]) ─► DE-CLICK ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out ─► OUT CLIP guard (1.5.8, `finalCeiling`)
+input ─► Volume In ─► CLEAN (STFT engine[s]) ─► DE-CLICK ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out ─► OUT CLIP true-peak guard (1.5.9, `TruePeakGuard`: BS.1770 4x detection, sliding-min + box-average look-ahead gain, 1 ms, constant latency; bypass passes through it as pure delay)
   │                                              │                                (FIR, M/S)
   └─► dryTotal delay (bit-exact bypass) ─────────┴── Resynthesis (oversampled lane)
                                                      Motion (base rate, BandSplitter)
