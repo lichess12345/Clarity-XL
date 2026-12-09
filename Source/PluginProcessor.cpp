@@ -157,6 +157,14 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     add (ParamID::masking, "Masking", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
     // appended (1.3.0)
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::liveMode, 1 }, "Live (Low Latency)", false));
+    // appended (1.4.0): TRANSIENT tab, off by default
+    auto signedPct = [] (float v, int) { return (v > 0.004f ? "+" : "") + String (juce::roundToInt (v * 100.0f)) + " %"; };
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::declickOn, 1 }, "De-Click On", false));
+    add (ParamID::declickAmt,  "De-Click Amount",      { 0.0f, 1.0f, 0.01f }, 0.7f, pct);
+    add (ParamID::declickSens, "De-Click Sensitivity", { 0.0f, 1.0f, 0.01f }, 0.5f, pct);
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tsOn, 1 }, "Transient Shaper On", false));
+    add (ParamID::tsAttack,  "Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    add (ParamID::tsSustain, "Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
     return { p.begin(), p.end() };
 }
 
@@ -204,11 +212,14 @@ void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), live ? 64 : 256, live);
     const int stereoLat = stereo.getLatency();
     cleanWasOn = false;   // engines start empty: warm up with dry, then fade in
-    dryTotal.prepare (nch, lat + chain.getLatencySamples() + stereoLat);
+    transStage.prepare (sampleRate, nch);
+    const int transLat = transStage.getLatencySamples();
+    inLoud.prepare (sampleRate, nch); outLoud.prepare (sampleRate, nch);
+    dryTotal.prepare (nch, lat + transLat + chain.getLatencySamples() + stereoLat);
     dryTotalBuf.setSize (nch, samplesPerBlock);
     capture.sampleRate = sampleRate;
     agRef = agOut = 0.0; agGain = 1.0f; agCount = 0; dcX = {}; dcY = {};
-    setLatencySamples (lat + chain.getLatencySamples() + stereoLat);
+    setLatencySamples (lat + transLat + chain.getLatencySamples() + stereoLat);
 }
 
 clarity::EngineParams ClarityAudioProcessor::currentParams() const
@@ -344,6 +355,7 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         buffer.applyGain (0, n, juce::Decibels::decibelsToGain (inDb));
     capture.push (0, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
     inMeter.measure (buffer, nch, n);
+    inLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
 
     // latency-matched dry copy (exact bypass in both modes)
     for (int c = 0; c < nch; ++c) dryBuf.copyFrom (c, 0, buffer, c, 0, n);
@@ -377,6 +389,9 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     const bool wet = ! ep.bypass && ! ep.delta;
 
+    // TRANSIENT (1.4.0): de-click + shaper right after CLEAN; always runs its delay (constant latency)
+    transStage.process (buffer.getArrayOfWritePointers(), nch, n, currentTransient(), wet);
+
     const auto mp = currentMotion();
     const auto sp = currentShaper();
     const bool offline = isNonRealtime();
@@ -399,6 +414,20 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
     capture.push (1, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
     outMeter.measure (buffer, nch, n);
+    outLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+}
+
+clarity::TransientParams ClarityAudioProcessor::currentTransient() const
+{
+    auto v = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    clarity::TransientParams t;
+    t.declickOn = v (ParamID::declickOn) > 0.5f;
+    t.declickAmount = v (ParamID::declickAmt);
+    t.declickSens = v (ParamID::declickSens);
+    t.shaperOn = v (ParamID::tsOn) > 0.5f;
+    t.attack = v (ParamID::tsAttack);
+    t.sustain = v (ParamID::tsSustain);
+    return t;
 }
 
 // ---------------------------------------------------------------- stages
@@ -566,6 +595,9 @@ const std::vector<Preset>& ClarityAudioProcessor::presets()
                        {ParamID::bMotion(1),0.4f},{ParamID::bMotion(2),0.6f},{ParamID::bMotion(3),0.6f},
                        {ParamID::bSpread(1),0.3f},{ParamID::bSpread(2),0.5f},{ParamID::bSpread(3),0.5f},
                        {ParamID::sp(1,"On"),1},{ParamID::sp(1,"Curve"),3},{ParamID::sp(1,"Drive"),3},{motionRate,0.6f},{air,0.2f} } },
+        // 1.4.0: metallic syllable snaps of AI vocals (artefact #7) + slightly firmer onsets (#8)
+        { "AI Snap Fix (De-Click)", { {strength,0.8f},{detail,0.35f},{resDepth,0.3f},{range,9},
+                       {declickOn,1},{declickAmt,0.8f},{declickSens,0.55f},{tsOn,1},{tsAttack,0.2f},{tsSustain,0.0f} } },
     };
     return list;
 }
@@ -584,7 +616,8 @@ void ClarityAudioProcessor::setCurrentProgram (int index)
     currentUserPreset.clear();
     // start from defaults, then apply the preset; section switches and user preferences are kept
     static const juce::StringArray keep { ParamID::bypass, ParamID::cleanOn, ParamID::enhanceOn, ParamID::motionOn,
-                                          ParamID::satOn, ParamID::stereoOn, ParamID::ioLink, ParamID::autoGain };
+                                          ParamID::satOn, ParamID::stereoOn, ParamID::ioLink, ParamID::autoGain,
+                                          ParamID::liveMode };   // LIVE is a working mode, not part of a sound
     for (auto* prm : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             if (! keep.contains (rp->getParameterID()))

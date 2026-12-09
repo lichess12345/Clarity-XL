@@ -141,6 +141,11 @@ private:
     juce::Point<float> mouse { -1.0f, -1.0f };
     float topDb = 6.0f, bottomDb = -84.0f;
     double lastTime = 0.0;
+    // 1.4.0: AI check + loudness strip (measurement only)
+    clarity::AiCheck aiIn, aiOut;
+    juce::TextButton aiReset { "RESET" };
+    juce::Rectangle<int> aiArea;
+    void paintAiCheck (juce::Graphics&);
 };
 
 // global band-filter character (shared by Motion + Shaper)
@@ -231,6 +236,29 @@ private:
     std::array<int, 8> last {};
 };
 
+// 1.4.0: TRANSIENT tab - onset de-click (AI syllable snaps) + transient shaper
+class TransientPanel : public juce::Component, private juce::Timer
+{
+public:
+    explicit TransientPanel (ClarityAudioProcessor&);
+    void visibilityChanged() override { if (isVisible()) startTimerHz (10); else stopTimer(); }
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    struct K { juce::Slider s; juce::Label l; std::unique_ptr<SA> a; };
+    void setupK (K&, const char* id, const juce::String& name, const juce::String& tip);
+    ClarityAudioProcessor& proc;
+    juce::TextButton dcOn { "ON" }, tsOn { "ON" };
+    std::unique_ptr<BA> dcOnAtt, tsOnAtt;
+    K dcAmount, dcSens, tsAttack, tsSustain;
+    juce::Rectangle<int> dcArea, tsArea;
+    int shownClicks = -1; std::array<int, 2> lastOn { -1, -1 };
+};
+
 class ClarityMainView : public juce::Component, private juce::Timer
 {
 public:
@@ -263,9 +291,10 @@ private:
     ReductionGraph graph;
     MotionPanel motionPanel;
     ShaperPanel shaperPanel;
+    TransientPanel transientPanel;
     AnalyzerView analyzer;
     MeterStrip meters;
-    juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabAnalyzer { "ANALYZER" };
+    juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabTransient { "TRANSIENT" }, tabAnalyzer { "ANALYZER" };
     void showTab (int t);
     juce::ComboBox resBox, osLiveBox, osRenderBox;
     juce::Label resL, osLiveL, osRenderL;

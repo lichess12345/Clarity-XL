@@ -5,6 +5,8 @@
 #include "DelayLine.h"
 #include "Analyzer.h"
 #include "StereoTools.h"
+#include "Loudness.h"
+#include "TransientStage.h"
 
 namespace ParamID
 {
@@ -60,6 +62,13 @@ namespace ParamID
     inline constexpr const char* stereoOn   = "stereoOn";
     inline constexpr const char* masking    = "cleanMasking";   // added in 1.2.0
     inline constexpr const char* liveMode   = "liveMode";       // added in 1.3.0
+    // added in 1.4.0 (TRANSIENT tab); defaults keep existing projects bit-identical
+    inline constexpr const char* declickOn   = "declickOn";
+    inline constexpr const char* declickAmt  = "declickAmount";
+    inline constexpr const char* declickSens = "declickSens";
+    inline constexpr const char* tsOn        = "tsOn";
+    inline constexpr const char* tsAttack    = "tsAttack";
+    inline constexpr const char* tsSustain   = "tsSustain";
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut
@@ -144,6 +153,11 @@ public:
     clarity::MotionParams currentMotion() const;
     clarity::ShaperParams currentShaper() const;
     clarity::StereoParams currentStereo() const;
+    clarity::TransientParams currentTransient() const;
+    // 1.4.0: loudness (BS.1770) of the input (after Volume In) and of the output
+    clarity::LoudnessMeter inLoud, outLoud;
+    void resetLoudness() noexcept { inLoud.requestReset(); outLoud.requestReset(); }
+    int declickCount() const noexcept { return transStage.clicksFound(); }
     float autoGainDb() const noexcept { return agShownDb.load(); }
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
@@ -175,6 +189,7 @@ private:
     double agRef = 0.0, agOut = 0.0; long long agCount = 0; float agGain = 1.0f; std::atomic<float> agShownDb { 0.0f };
     std::array<float, 2> dcX {}, dcY {};
     clarity::StereoTools stereo;               // Utility-style stereo + Mid/Side EQ + air band (linear phase)
+    clarity::TransientStage transStage;        // 1.4.0: de-click + transient shaper (after CLEAN, constant latency)
     // CLEAN switched back on: engines restart, dry until filled, then a short crossfade
     bool cleanWasOn = true; int cleanFade = 1 << 30; static constexpr int fadeLen = 1024;
     int cleanWarmup() const noexcept { return livePrepared.load() ? engine.getLatencySamples()

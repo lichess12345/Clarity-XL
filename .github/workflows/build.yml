@@ -81,7 +81,7 @@ jobs:
         run: cmake -S . -B build-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -D${TEST_OPTION}=ON
 
       - name: Build tests
-        run: cmake --build build-tests --parallel --target ClarityEnhanceTest ClarityEngineTest ClaritySnapshot
+        run: cmake --build build-tests --parallel --target ClarityEnhanceTest ClarityEngineTest ClarityTransientTest ClaritySnapshot
 
       - name: Run tests
         run: |
@@ -89,6 +89,7 @@ jobs:
           bin() { find build-tests -type f -name "$1" -perm -u+x | head -n1; }
           "$(bin ClarityEnhanceTest)"
           "$(bin ClarityEngineTest)"
+          "$(bin ClarityTransientTest)"
           xvfb-run -a "$(bin ClaritySnapshot)" --proctest
 
   # ---------------------------------------------------------------------------

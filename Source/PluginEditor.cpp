@@ -326,15 +326,16 @@ void ReductionGraph::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
 }
 
 //==============================================================================
-ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p), motionPanel (p), shaperPanel (p), analyzer (p), meters (p)
+ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p), motionPanel (p), shaperPanel (p), transientPanel (p), analyzer (p), meters (p)
 {
     setLookAndFeel (&lnf);
     addAndMakeVisible (graph);
     addChildComponent (motionPanel);
     addChildComponent (shaperPanel);
+    addChildComponent (transientPanel);
     addChildComponent (analyzer);
     addAndMakeVisible (meters);
-    for (auto* t : { &tabClean, &tabMotion, &tabShaper, &tabAnalyzer })
+    for (auto* t : { &tabClean, &tabMotion, &tabShaper, &tabTransient, &tabAnalyzer })
     {
         t->setClickingTogglesState (true); t->setRadioGroupId (77); addAndMakeVisible (*t);
         t->getProperties().set ("tab", true);
@@ -346,6 +347,9 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     tabMotion.onClick   = [this] { if (tabMotion.getToggleState()) showTab (1); };
     tabShaper.onClick   = [this] { if (tabShaper.getToggleState()) showTab (2); };
     tabAnalyzer.onClick = [this] { if (tabAnalyzer.getToggleState()) showTab (3); };
+    tabTransient.onClick = [this] { if (tabTransient.getToggleState()) showTab (4); };
+    tabTransient.setComponentID ("tabTransient");
+    tabTransient.setTooltip ("De-Click (metallic AI syllable snaps) and Transient Shaper (attack / sustain)");
     tabShaper.setComponentID ("tabShaper");
 
     auto setupBox = [this] (juce::ComboBox& b, juce::Label& l, const juce::String& name, const char* id,
@@ -562,6 +566,7 @@ void ClarityMainView::showTab (int t)
     motionPanel.setVisible (t == 1);
     shaperPanel.setVisible (t == 2);
     analyzer.setVisible (t == 3);
+    transientPanel.setVisible (t == 4);
 }
 
 void ClarityMainView::gang (bool fromInput)
@@ -679,13 +684,15 @@ void ClarityMainView::resized()
     graph.setBounds (left);
     motionPanel.setBounds (left);
     shaperPanel.setBounds (left);
+    transientPanel.setBounds (left);
     analyzer.setBounds (left);
     {
-        auto tb = juce::Rectangle<int> (518, 11, 244, 28);
-        const int tw = (tb.getWidth() - 9) / 4;
-        tabClean.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
+        auto tb = juce::Rectangle<int> (468, 11, 296, 28);
+        const int tw = (tb.getWidth() - 12) / 5;
+        tabClean.setBounds (tb.removeFromLeft (tw - 4)); tb.removeFromLeft (3);
         tabMotion.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
         tabShaper.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
+        tabTransient.setBounds (tb.removeFromLeft (tw + 10)); tb.removeFromLeft (3);
         tabAnalyzer.setBounds (tb);
         // header right: resolution + oversampling (above the right panel)
         const int hx = 770, bw = 88;
@@ -706,8 +713,8 @@ void ClarityMainView::resized()
     }
 
     // header preset bar (centred above graph)
-    liveBtn.setBounds (460, 13, 52, 28);
-    auto pb = juce::Rectangle<int> (196, 13, 258, 28);
+    liveBtn.setBounds (414, 13, 48, 28);
+    auto pb = juce::Rectangle<int> (196, 13, 214, 28);
     prevBtn.setBounds (pb.removeFromLeft (26));
     saveBtn.setBounds (pb.removeFromRight (46));
     pb.removeFromRight (4);
@@ -1140,6 +1147,118 @@ void ShaperPanel::resized()
 
 
 //==============================================================================
+TransientPanel::TransientPanel (ClarityAudioProcessor& p) : proc (p)
+{
+    for (auto* b : { &dcOn, &tsOn }) { b->setClickingTogglesState (true); b->setComponentID ("block"); addAndMakeVisible (*b); }
+    dcOn.setTooltip ("De-Click on/off");
+    tsOn.setTooltip ("Transient Shaper on/off");
+    dcOnAtt = std::make_unique<BA> (proc.apvts, ParamID::declickOn, dcOn);
+    tsOnAtt = std::make_unique<BA> (proc.apvts, ParamID::tsOn, tsOn);
+    setupK (dcAmount, ParamID::declickAmt, "Amount",
+            "How far a click is pulled down towards the level around it. 100 % = down to the threshold. "
+            "Only the part above 2.5 kHz of the click itself is lowered.");
+    setupK (dcSens, ParamID::declickSens, "Sensitivity",
+            "Higher finds smaller clicks. A click must be at least about 4x (100 %) to 12x (0 %) louder than the high "
+            "frequencies just before it, and last 3 ms or less. Hi-hats and longer consonants are left alone.");
+    setupK (tsAttack, ParamID::tsAttack, "Attack",
+            "Onsets louder (+) or softer (-). Brings back drum and piano hits that the AI smeared. Stereo linked, 0.5 ms look-ahead.");
+    setupK (tsSustain, ParamID::tsSustain, "Sustain",
+            "Tails / room louder (+) or shorter and drier (-).");
+}
+
+void TransientPanel::setupK (K& k, const char* id, const juce::String& name, const juce::String& tip)
+{
+    k.s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    k.s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
+    k.s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    k.s.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    k.s.setTooltip (tip);
+    k.l.setText (name, juce::dontSendNotification);
+    k.l.setFont (juce::Font (juce::FontOptions (12.0f)));
+    k.l.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (k.s); addAndMakeVisible (k.l);
+    k.a = std::make_unique<SA> (proc.apvts, id, k.s);
+}
+
+void TransientPanel::timerCallback()
+{
+    const int c = proc.declickCount();
+    const std::array<int, 2> on { proc.apvts.getRawParameterValue (ParamID::declickOn)->load() > 0.5f ? 1 : 0,
+                                  proc.apvts.getRawParameterValue (ParamID::tsOn)->load() > 0.5f ? 1 : 0 };
+    if (on != lastOn)
+    {
+        lastOn = on;
+        for (auto* k : { &dcAmount, &dcSens }) { dim (k->s, on[0] == 1); dim (k->l, on[0] == 1); }
+        for (auto* k : { &tsAttack, &tsSustain }) { dim (k->s, on[1] == 1); dim (k->l, on[1] == 1); }
+        repaint();
+    }
+    if (c != shownClicks) { shownClicks = c; repaint (dcArea); }
+}
+
+void TransientPanel::paint (juce::Graphics& g)
+{
+    using namespace ClarityColours;
+    auto area = getLocalBounds().toFloat();
+    g.setColour (panel); g.fillRoundedRectangle (area, 8.0f);
+    g.setColour (panelLine); g.drawRoundedRectangle (area.reduced (0.5f), 8.0f, 1.0f);
+    g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    g.setColour (textDim);
+    g.drawText ("TRANSIENT  -  DE-CLICK + TRANSIENT SHAPER  (after CLEAN, sample accurate, no FFT)", 16, 10, 640, 14, juce::Justification::left);
+
+    auto block = [&] (juce::Rectangle<int> r, const juce::String& title, const juce::String& info, juce::Colour col, bool on)
+    {
+        auto c = r.toFloat();
+        g.setColour (bg.withAlpha (on ? 0.35f : 0.15f)); g.fillRoundedRectangle (c, 6.0f);
+        g.setColour (col.withAlpha (on ? 1.0f : 0.3f)); g.fillRoundedRectangle (c.withHeight (3.0f), 1.5f);
+        g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+        g.drawText (title, c.withHeight (26).translated (10, 5), juce::Justification::centredLeft);
+        g.setFont (juce::Font (juce::FontOptions (11.5f)));
+        g.setColour (textDim);
+        g.drawFittedText (info, r.reduced (12, 0).withTrimmedTop (36).withHeight (62), juce::Justification::topLeft, 5);
+    };
+    const bool dcIsOn = lastOn[0] == 1, tsIsOn = lastOn[1] == 1;
+    block (dcArea, "DE-CLICK",
+           "Finds the metallic 'snaps' that AI codecs put on syllable onsets (b, d, k, t, p): short bursts above 2.5 kHz, "
+           "0.5-3 ms long, many times louder than the moment before. Only that short high part is lowered; "
+           "bass, mids and longer sounds (hi-hats, s) stay bit-exact.", accent, dcIsOn);
+    block (tsArea, "TRANSIENT SHAPER",
+           "Attack makes onsets punchier (or softer), Sustain makes tails longer (or drier). "
+           "Brings back drums and piano hits that AI generation smeared. Both at 0 = bit-exact.", accent2, tsIsOn);
+    // click counter
+    g.setFont (juce::Font (juce::FontOptions (12.0f)));
+    g.setColour (dcIsOn ? accent : textDim);
+    g.drawText ("Clicks fixed: " + juce::String (std::max (0, shownClicks)), dcArea.reduced (12, 10).removeFromBottom (18),
+                juce::Justification::centredRight);
+    g.setColour (textDim);
+    g.drawText ("Latency +" + juce::String (proc.getSampleRate() > 0 ? 5.9 : 5.9, 1) + " ms (always, so switching never shifts the timing)",
+                getLocalBounds().reduced (16, 8).removeFromBottom (16), juce::Justification::left);
+}
+
+void TransientPanel::resized()
+{
+    auto r = getLocalBounds().reduced (14, 0).withTrimmedTop (34).withTrimmedBottom (30);
+    const int half = (r.getWidth() - 12) / 2;
+    dcArea = r.removeFromLeft (half);
+    r.removeFromLeft (12);
+    tsArea = r;
+    auto place = [] (juce::Rectangle<int> a, juce::TextButton& on, std::array<K*, 2> ks)
+    {
+        on.setBounds (a.getRight() - 50, a.getY() + 8, 40, 22);
+        auto knobs = a.reduced (12, 0).withTrimmedTop (104).withTrimmedBottom (32);
+        const int kw = knobs.getWidth() / 2;
+        for (int i = 0; i < 2; ++i)
+        {
+            auto cell = juce::Rectangle<int> (knobs.getX() + i * kw, knobs.getY(), kw, knobs.getHeight());
+            ks[(size_t) i]->l.setBounds (cell.removeFromTop (16));
+            ks[(size_t) i]->s.setBounds (cell.withSizeKeepingCentre (std::min (cell.getWidth(), 140), std::min (cell.getHeight(), 150)));
+        }
+    };
+    place (dcArea, dcOn, { &dcAmount, &dcSens });
+    place (tsArea, tsOn, { &tsAttack, &tsSustain });
+}
+
+
+//==============================================================================
 ClarityEditor::ClarityEditor (ClarityAudioProcessor& p) : AudioProcessorEditor (&p), proc (p), view (p)
 {
     const int w = juce::jlimit (ClarityMainView::baseW * 6 / 10, ClarityMainView::baseW * 2,
@@ -1227,6 +1346,15 @@ AnalyzerView::AnalyzerView (ClarityAudioProcessor& p) : proc (p)
     stereoOnBtn.setTooltip ("Switch the whole stereo / Mid-Side EQ section on or off (off = no effect on the sound, latency stays)");
     stereoOnAtt = std::make_unique<BA> (proc.apvts, ParamID::stereoOn, stereoOnBtn);
     audAtt  = std::make_unique<BA> (proc.apvts, ParamID::audition, auditionBtn);
+    aiReset.setComponentID ("block");
+    aiReset.setTooltip ("AI CHECK measures everything since the last reset (play the whole song, then read). "
+                        "Shimmer = share of 6-14 kHz energy (pro masters 1-3 %, AI 5-7 %). "
+                        "Fog = spectral flatness 400 Hz-2 kHz (music 0.15-0.35, AI 0.45-0.65). "
+                        "Bass S/M = side/mid energy below 200 Hz (pro 0.01-0.03, AI 0.05-0.15; fix with Bass Mono). "
+                        "S/M = side/mid overall (typical -2..-7 dB, Suno mixes -11..-14 dB). "
+                        "I / S / TP = integrated and short-term loudness (LUFS, BS.1770) and true peak. Click to start again.");
+    aiReset.onClick = [this] { aiIn.reset(); aiOut.reset(); proc.resetLoudness(); repaint(); };
+    addAndMakeVisible (aiReset);
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
 }
 
@@ -1266,7 +1394,10 @@ void AnalyzerView::resized()
             r2[i]->s.setBounds (row2.getX() + 156 + i * hw, row2.getY() + 15, hw - 6, 24);
         }
     }
-    r.removeFromBottom (4);
+    r.removeFromBottom (2);
+    aiArea = r.removeFromBottom (40);
+    aiReset.setBounds (aiArea.getRight() - 58, aiArea.getY() + 9, 54, 22);
+    r.removeFromBottom (2);
     plot = r.toFloat().reduced (30.0f, 4.0f).withTrimmedBottom (14.0f).withTrimmedLeft (4.0f);
 }
 
@@ -1312,7 +1443,54 @@ void AnalyzerView::timerCallback()
         if (showIn.getToggleState())  inSide.update (proc.getCapture(), 0, side, dt);
         if (showOut.getToggleState()) outSide.update (proc.getCapture(), 1, side, dt);
     }
+    aiIn.update (proc.getCapture(), 0);
+    aiOut.update (proc.getCapture(), 1);
     repaint();
+}
+
+void AnalyzerView::paintAiCheck (juce::Graphics& g)
+{
+    using namespace ClarityColours;
+    using R = clarity::AiCheck::Rating;
+    auto a = aiArea.toFloat();
+    g.setColour (bg.withAlpha (0.35f)); g.fillRoundedRectangle (a, 6.0f);
+    auto ratingCol = [] (R r) { return r == R::good ? juce::Colour (0xff4cd486) : r == R::warn ? juce::Colour (0xffffc24d)
+                                       : r == R::bad ? warn : textDim.withAlpha (0.5f); };
+    auto fmtL = [] (float v) { return v < -150.0f ? juce::String ("--") : juce::String (v, 1); };
+    g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    g.setColour (textDim);
+    g.drawText ("AI CHECK", a.getX() + 8, a.getY() + 2, 70, 18, juce::Justification::left);
+    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    g.drawText ("LUFS / dBTP", a.getX() + 8, a.getY() + 20, 70, 14, juce::Justification::left);
+
+    const float x0 = a.getX() + 80;
+    for (int row = 0; row < 2; ++row)
+    {
+        const auto& res = (row == 0 ? aiIn : aiOut).result();
+        auto& ld = row == 0 ? proc.inLoud : proc.outLoud;
+        const float y = a.getY() + 3 + row * 17.0f;
+        float x = x0;
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        g.setColour (row == 0 ? textDim : accent);
+        g.drawText (row == 0 ? "IN" : "OUT", (int) x, (int) y, 30, 15, juce::Justification::left); x += 30;
+        g.setFont (juce::Font (juce::FontOptions (11.0f)));
+        g.setColour (text);
+        const juce::String loud = "I " + fmtL (ld.integrated()) + "   S " + fmtL (ld.shortTerm()) + "   TP " + fmtL (ld.truePeakDb());
+        g.drawText (loud, (int) x, (int) y, 150, 15, juce::Justification::left); x += 152;
+        auto item = [&] (const juce::String& label, const juce::String& value, R r, float w)
+        {
+            g.setColour (ratingCol (r)); g.fillEllipse (x, y + 4.0f, 7.0f, 7.0f);
+            g.setColour (textDim); g.drawText (label, (int) x + 10, (int) y, 70, 15, juce::Justification::left);
+            const float lw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 13.0f;
+            g.setColour (text); g.drawText (value, (int) (x + lw), (int) y, (int) (w - lw), 15, juce::Justification::left);
+            x += w;
+        };
+        const bool has = res.seconds > 0.0;
+        item ("Shimmer", has ? juce::String (res.shimmerPct, 1) + "%" : "--", has ? res.shimmer : R::none, 88);
+        item ("Fog", has && res.fogR != R::none ? juce::String (res.fog, 2) : "--", has ? res.fogR : R::none, 62);
+        item ("Bass S/M", has && res.bass != R::none ? juce::String (res.bassSM, 3) : "--", has ? res.bass : R::none, 98);
+        item ("S/M", ! has ? "--" : res.mono ? "mono" : juce::String (res.sideMidDb, 1) + "dB", has ? res.sideMid : R::none, 78);
+    }
 }
 
 static juce::String noteName (float hz)
@@ -1333,6 +1511,7 @@ void AnalyzerView::paint (juce::Graphics& g)
     g.setColour (panel); g.fillRoundedRectangle (area, 8.0f);
     g.setColour (panelLine); g.drawRoundedRectangle (area.reduced (0.5f), 8.0f, 1.0f);
     g.setColour (bg.withAlpha (0.4f)); g.fillRect (plot);
+    paintAiCheck (g);
 
     g.setFont (juce::Font (juce::FontOptions (10.5f)));
     // grid

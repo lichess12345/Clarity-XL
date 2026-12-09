@@ -27,6 +27,13 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 
 **LIVE mode** (header button, new in 1.3.0): ≈ 12 ms at 48 kHz for tracking and live playing. CLEAN uses one 512-pt STFT, oversampling is off, band filters run as IIR (minimum phase) and the Stereo / M/S EQ / air band become one minimum-phase FIR per channel with the same magnitude response (64-sample partitions). Resolution and oversampling are fixed while LIVE is on; switching re-prepares the DSP and reports the new latency to the host.
 
+**TRANSIENT tab** (new in 1.4.0, off by default, +5.9 ms constant latency):
+- **De-Click** for the metallic "snaps" AI codecs put on syllable onsets: a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. Amount, Sensitivity, click counter.
+- **Transient Shaper**: Attack / Sustain +-100 %, stereo linked, 0.5 ms look-ahead. Both at 0 = bit-exact.
+- New factory preset **AI Snap Fix (De-Click)**.
+
+**AI CHECK + loudness** (Analyzer tab, new in 1.4.0, measurement only): for IN and OUT, integrated / short-term loudness (ITU-R BS.1770-4, gated) and true peak (4x oversampled), plus long-term AI-artefact indicators with traffic lights - Shimmer (share of 6-14 kHz energy), Fog (spectral flatness 400 Hz-2 kHz), Bass S/M (side/mid below 200 Hz) and overall Side/Mid. Everything since RESET.
+
 ## Build
 
 ### Windows (one click)
@@ -52,6 +59,7 @@ cmake --build build-test -j4
 ./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot --proctest # full processor: bypass, latency, auto gain, M/S EQ ...
 ./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot --bench    # CPU
 ./build-test/ClaritySnapshot_artefacts/Release/ClaritySnapshot out.png 0 tabAnalyzer   # UI screenshot
+./build-test/ClarityTransientTest   # loudness (BS.1770), true peak, de-click, transient shaper
 ```
 Headless Linux builds may need stub X11 extension headers (`-DCMAKE_CXX_FLAGS=-I/path/to/stubs`); ALSA/JACK/curl are disabled in CMake.
 

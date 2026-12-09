@@ -82,7 +82,7 @@ static int procTest()
         auto neutral = [&] (ClarityAudioProcessor& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0); setP (p, ParamID::autoGain, 0); };
         run ([&] (auto& p) { live (p); setP (p, ParamID::bypass, 1); }, 1000, o, lat);
         e = errVsDelayed (o, lat, 1000);
-        const bool okB = e < 1e-6 && lat < (int) (0.015 * sr);
+        const bool okB = e < 1e-6 && lat < (int) (0.020 * sr);   // 12 ms + 5.9 ms TRANSIENT look-ahead (1.4.0)
         std::printf ("LIVE bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, okB ? "OK" : "FAIL"); fails += okB ? 0 : 1;
         double worst = 0;
         for (double f : { 40.0, 80.0, 500.0, 2100.0, 6000.0, 12000.0, 18000.0 }) {
@@ -104,9 +104,29 @@ static int procTest()
         const int latLive = p.getLatencySamples();
         setP (p, ParamID::liveMode, 0); p.processBlock (buf, midi);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-        const bool okS = latLive < (int) (0.015 * sr) && p.getLatencySamples() == latStd && p.isLivePrepared() == false;
+        const bool okS = latLive < (int) (0.020 * sr) && p.getLatencySamples() == latStd && p.isLivePrepared() == false;
         std::printf ("LIVE switch: latency %d (%.1f ms) -> %d (%.1f ms) -> %d %s\n", latStd, latStd / sr * 1000, latLive, latLive / sr * 1000,
                      p.getLatencySamples(), okS ? "OK" : "FAIL"); fails += okS ? 0 : 1;
+    }
+    {   // 1.4.0: TRANSIENT neutral by default, de-click preset stable, loudness meters measure IN and OUT
+        ClarityAudioProcessor def; def.setPlayConfigDetails (2, 2, sr, bs); def.prepareToPlay (sr, bs);
+        const int latDef = def.getLatencySamples();
+        int presetIdx = -1;
+        for (int i = 0; i < def.getNumPrograms(); ++i) if (def.getProgramName (i).startsWith ("AI Snap Fix")) presetIdx = i;
+        run ([&] (auto& p) { p.setCurrentProgram (presetIdx); }, 300, o, lat);
+        bool finite = true; for (float v : o) finite = finite && std::isfinite (v);
+        const bool okP = presetIdx >= 0 && finite && lat == latDef;
+        std::printf ("AI Snap Fix preset: found %d, finite %d, latency %d (= default %d) %s\n", presetIdx >= 0, finite, lat, latDef, okP ? "OK" : "FAIL"); fails += okP ? 0 : 1;
+        ClarityAudioProcessor p; p.setPlayConfigDetails (2, 2, sr, bs); p.prepareToPlay (sr, bs);
+        setP (p, ParamID::input, -6.0f); setP (p, ParamID::output, 0.0f); setP (p, ParamID::autoGain, 0); setP (p, ParamID::ioLink, 0);
+        setP (p, ParamID::bypass, 1);
+        juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi;
+        for (int b = 0; b < 600; ++b) { for (int i = 0; i < bs; ++i) { float x = (float) (0.25 * std::sin (2 * M_PI * 997 * (b * bs + i) / sr)); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+            p.processBlock (buf, midi); }
+        // 0.25 = -12.04 dBFS, stereo 997 Hz -> -12.04 LUFS. Input meter sits after Volume In (bypass skips it: -12.04 too)
+        const float li = p.inLoud.integrated(), lo = p.outLoud.integrated();
+        const bool okL = std::abs (li + 12.04f) < 0.15f && std::abs (lo + 12.04f) < 0.15f && std::abs (p.outLoud.truePeakDb() + 12.04f) < 0.3f;
+        std::printf ("loudness meters (bypass, -12 dBFS sine): in %.2f LUFS, out %.2f LUFS, TP %.2f dBTP %s\n", li, lo, p.outLoud.truePeakDb(), okL ? "OK" : "FAIL"); fails += okL ? 0 : 1;
     }
     std::printf (fails ? "PROCESSOR TESTS FAILED\n" : "PROCESSOR TESTS PASSED\n");
     return fails;

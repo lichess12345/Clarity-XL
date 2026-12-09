@@ -1,4 +1,5 @@
 #include "Analyzer.h"
+#include <algorithm>
 #include <cmath>
 
 namespace clarity
@@ -16,6 +17,18 @@ void AnalyzerCapture::push (int source, const float* L, const float* R, int n) n
         pos = (pos + 1) & (ringSize - 1);
     }
     writePos[(size_t) source].store (pos, std::memory_order_release);
+    total[(size_t) source].fetch_add (n, std::memory_order_acq_rel);
+}
+
+void AnalyzerCapture::readStereoAt (int source, long long start, float* L, float* R, int n) const noexcept
+{
+    const auto& rl = ring[(size_t) source][0];
+    const auto& rr = ring[(size_t) source][1];
+    for (int i = 0; i < n; ++i)
+    {
+        const auto idx = (size_t) ((start + i) & (long long) (ringSize - 1));
+        L[i] = rl[idx]; R[i] = rr[idx];
+    }
 }
 
 void AnalyzerCapture::read (int source, int mode, float* dest, int n) const noexcept
@@ -113,6 +126,109 @@ bool SpectrumComputer::update (const AnalyzerCapture& cap, int source, const Spe
         hold[i] = std::max (hold[i], v);
     }
     return true;
+}
+
+// ---------------------------------------------------------------- AI check
+AiCheck::AiCheck()
+{
+    window.resize ((size_t) fftSize);
+    for (int i = 0; i < fftSize; ++i)
+        window[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) i / (float) fftSize);
+    bm.assign ((size_t) fftSize * 2, 0.0f); bs.assign ((size_t) fftSize * 2, 0.0f);
+    fl.assign ((size_t) fftSize, 0.0f); fr.assign ((size_t) fftSize, 0.0f);
+}
+
+void AiCheck::reset()
+{
+    eTotal = eShimmer = eBassM = eBassS = eMid = eSide = fogSum = 0.0;
+    fogFrames = frames = 0;
+    readPos = -1;
+    res = {};
+}
+
+void AiCheck::frame (const float* L, const float* R, double sampleRate)
+{
+    for (int i = 0; i < fftSize; ++i)
+    {
+        const float w = window[(size_t) i];
+        bm[(size_t) i] = 0.5f * (L[i] + R[i]) * w;
+        bs[(size_t) i] = 0.5f * (L[i] - R[i]) * w;
+    }
+    std::fill (bm.begin() + fftSize, bm.end(), 0.0f);
+    std::fill (bs.begin() + fftSize, bs.end(), 0.0f);
+    fft.performFrequencyOnlyForwardTransform (bm.data(), true);
+    fft.performFrequencyOnlyForwardTransform (bs.data(), true);
+
+    const double binHz = sampleRate / fftSize;
+    auto bin = [binHz] (double hz) { return std::clamp ((int) std::lround (hz / binHz), 1, fftSize / 2); };
+    const int k20 = bin (20.0), k200 = bin (200.0), k400 = bin (400.0), k2k = bin (2000.0),
+              k6k = bin (6000.0), k14k = bin (14000.0), kTop = bin (std::min (20000.0, sampleRate * 0.5 - binHz));
+    double tot = 0.0, shim = 0.0, bM = 0.0, bS = 0.0, m = 0.0, s = 0.0;
+    for (int k = k20; k <= kTop; ++k)
+    {
+        const double pm = (double) bm[(size_t) k] * bm[(size_t) k], ps = (double) bs[(size_t) k] * bs[(size_t) k];
+        m += pm; s += ps; tot += pm + ps;
+        if (k >= k6k && k < k14k) shim += pm + ps;
+        if (k < k200) { bM += pm; bS += ps; }
+    }
+    // silence gate: about -75 dBFS mean level in the frame
+    const double ref = (double) fftSize * fftSize * 0.25 * 0.375;   // full-scale sine power, Hann window
+    if (tot < ref * 3e-8) return;
+    eTotal += tot; eShimmer += shim; eBassM += bM; eBassS += bS; eMid += m; eSide += s;
+    ++frames;
+
+    // spectral flatness of (mid + side) power, 400 Hz - 2 kHz (only frames with real content there)
+    double logSum = 0.0, linSum = 0.0; int cnt = 0;
+    for (int k = k400; k < k2k; ++k)
+    {
+        const double p = (double) bm[(size_t) k] * bm[(size_t) k] + (double) bs[(size_t) k] * bs[(size_t) k] + 1e-20;
+        logSum += std::log (p); linSum += p; ++cnt;
+    }
+    if (cnt > 0 && linSum / cnt > ref * 1e-9)
+    {
+        fogSum += std::exp (logSum / cnt) / (linSum / cnt);
+        ++fogFrames;
+    }
+    frameSeconds = fftSize / sampleRate;
+}
+
+void AiCheck::finish()
+{
+    res.seconds = (double) frames * frameSeconds;
+    if (frames == 0) { res = {}; return; }
+    res.shimmerPct = (float) (100.0 * eShimmer / std::max (eTotal, 1e-30));
+    res.fog = fogFrames > 0 ? (float) (fogSum / (double) fogFrames) : 0.0f;
+    res.mono = eSide < eMid * 1e-6;
+    res.bassSM = (float) (eBassS / std::max (eBassM, 1e-30));
+    res.sideMidDb = (float) (10.0 * std::log10 (std::max (eSide, 1e-30) / std::max (eMid, 1e-30)));
+    res.shimmer = rateShimmer (res.shimmerPct);
+    res.fogR = fogFrames > 0 ? rateFog (res.fog) : Rating::none;
+    res.bass = eBassM > 1e-12 ? rateBass (res.bassSM) : Rating::none;
+    res.sideMid = res.mono ? Rating::none : rateSideMid (res.sideMidDb);
+}
+
+bool AiCheck::update (const AnalyzerCapture& cap, int source)
+{
+    const long long written = cap.totalWritten (source);
+    if (readPos < 0 || written - readPos > AnalyzerCapture::ringSize - fftSize)   // first call or fell behind: skip ahead
+        readPos = std::max (0LL, written - (long long) fftSize);
+    bool changed = false;
+    while (written - readPos >= fftSize)
+    {
+        cap.readStereoAt (source, readPos, fl.data(), fr.data(), fftSize);
+        frame (fl.data(), fr.data(), cap.sampleRate);
+        readPos += fftSize;
+        changed = true;
+    }
+    if (changed) finish();
+    return changed;
+}
+
+void AiCheck::analyse (const float* L, const float* R, int n, double sampleRate)
+{
+    for (int pos = 0; pos + fftSize <= n; pos += fftSize)
+        frame (L + pos, (R != nullptr ? R : L) + pos, sampleRate);
+    finish();
 }
 
 } // namespace clarity

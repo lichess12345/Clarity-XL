@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ClarityXL VERSION 1.3.0 LANGUAGES C CXX)
+project(ClarityXL VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,8 @@ target_sources(ClarityXL PRIVATE
     Source/StereoTools.cpp
     Source/CharacterChain.cpp
     Source/Analyzer.cpp
+    Source/Loudness.cpp
+    Source/TransientStage.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
 )
@@ -84,6 +86,9 @@ if(CLARITY_BUILD_TESTS)
     target_link_libraries(ClarityEngineTest PRIVATE juce::juce_dsp juce::juce_core
         PUBLIC juce::juce_recommended_config_flags)
 
+    # 1.4.0: loudness meter + TRANSIENT stage (plain C++, no JUCE)
+    add_executable(ClarityTransientTest Tests/TransientTest.cpp Source/Loudness.cpp Source/TransientStage.cpp)
+
     juce_add_console_app(ClarityProbe PRODUCT_NAME "ClarityProbe")
     target_sources(ClarityProbe PRIVATE Source/SpectralEngine.cpp Tests/Probe.cpp)
     target_include_directories(ClarityProbe PRIVATE Source)
@@ -91,11 +96,11 @@ if(CLARITY_BUILD_TESTS)
     target_link_libraries(ClarityProbe PRIVATE juce::juce_dsp juce::juce_core PUBLIC juce::juce_recommended_config_flags)
 
     juce_add_gui_app(ClaritySnapshot PRODUCT_NAME "ClaritySnapshot")
-    target_sources(ClaritySnapshot PRIVATE Source/SpectralEngine.cpp Source/Enhancer.cpp Source/MotionStage.cpp Source/Crossover.cpp Source/Shaper.cpp Source/StereoTools.cpp Source/CharacterChain.cpp Source/Analyzer.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Tests/Snapshot.cpp)
+    target_sources(ClaritySnapshot PRIVATE Source/SpectralEngine.cpp Source/Enhancer.cpp Source/MotionStage.cpp Source/Crossover.cpp Source/Shaper.cpp Source/StereoTools.cpp Source/CharacterChain.cpp Source/Analyzer.cpp Source/Loudness.cpp Source/TransientStage.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Tests/Snapshot.cpp)
     target_include_directories(ClaritySnapshot PRIVATE Source)
     target_compile_definitions(ClaritySnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0
-        JucePlugin_VersionString="1.3.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_VersionString="1.4.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(ClaritySnapshot PRIVATE juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
 endif()

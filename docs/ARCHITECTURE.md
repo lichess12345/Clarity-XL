@@ -3,7 +3,7 @@
 Signal flow (all stages latency-aligned, total latency constant for every setting):
 
 ```
-input ─► Volume In ─► CLEAN (STFT engine[s]) ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out
+input ─► Volume In ─► CLEAN (STFT engine[s]) ─► TRANSIENT ─► CharacterChain ─► DC removal ─► StereoTools ─► Auto Gain ─► Volume Out
   │                                              │                                (FIR, M/S)
   └─► dryTotal delay (bit-exact bypass) ─────────┴── Resynthesis (oversampled lane)
                                                      Motion (base rate, BandSplitter)
@@ -22,7 +22,9 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► CharacterChain ─�
 | `Shaper.*` | Curves + closed-form first and second antiderivatives (incl. dilogarithm for tanh); 2nd-order ADAA (Bilbao et al. 2017) applied to the nonlinear residual r(x) = f(x) - x only, linear part passed with the exact one-sample ADAA2 delay (flat response); every band path delayed one lane sample, padded to one base sample per lane; asym via bias + softer negative side, env-normalised Chebyshev 2nd/3rd generators, DC removal on the difference only, look-ahead clip-limiter (sliding min + box average, constant latency), rise-time based look-ahead suggestion. |
 | `CharacterChain.*` | Lanes 1x/2x/4x/8x padded to equal latency (live/render switch never changes PDC); Resynthesis -> Motion -> Shaper. |
 | `StereoTools.*` | One FIR pass per M and S channel with two outputs (below/above bass-mono frequency) that already contain the M/S EQ and the air band: bass mono, width, audition, mid/side volume, balance - all linear phase, time aligned. Redesign rate-limited, crossfaded. |
-| `Analyzer.*` | Lock-free capture ring (audio thread) + FFT on the GUI thread, Blackman-Harris, prefix-sum fractional-octave smoothing. |
+| `Analyzer.*` | Lock-free capture ring (audio thread) + FFT on the GUI thread, Blackman-Harris, prefix-sum fractional-octave smoothing. `AiCheck` (1.4.0): reads only new audio from the ring (monotonic sample counter), 4096 Hann frames of M/S, accumulates shimmer / fog / bass S/M / S/M since reset. |
+| `Loudness.*` | (1.4.0) BS.1770-4 meter: K-weighting for any sample rate, 100 ms hops, momentary / short-term, integrated via a 0.05 dB histogram of gating blocks (absolute -70, relative -10 LU); true peak by 4x polyphase Kaiser sinc. Audio thread, results in atomics. |
+| `TransientStage.*` | (1.4.0) De-click (linear-phase complementary 2.5 kHz FIR split, run detection with look-ahead, gain only on the high band, gain 1 = delayed input bit-exact) followed by a linked transient shaper. Placed after CLEAN; constant latency in every setting. |
 | `PluginProcessor.*` | Parameters, presets, stage order (`processClean`, `removeDc`, `processStereo`, `applyAutoGain`), latency bookkeeping, bit-exact bypass. |
 | `PluginEditor.*` | Scaled fixed-aspect UI (1060×740 base), tabs, panels, draggable nodes (reduction weights, M/S EQ), meters. Timers only run for visible tabs. |
 
