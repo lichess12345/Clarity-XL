@@ -89,9 +89,9 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
                  StringArray { "Standard", "Multi" }, 0));
 
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osLive, 1 }, "Oversampling Live",
-                 StringArray { "Off", "2x", "4x", "8x" }, 1));
+                 StringArray { "Off", "Mid", "HQ" }, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osRender, 1 }, "Oversampling Render",
-                 StringArray { "Off", "2x", "4x", "8x" }, 3));
+                 StringArray { "Off", "Mid", "HQ" }, 2));
 
     // global band-filter character (Motion + Shaper)
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xMode, 1 }, "Band Filter",
@@ -128,7 +128,7 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
                      StringArray { "Linear", "Soft Clip", "Hard Clip", "Tanh", "Sine Fold", "Tri Fold" }, 1));
         add (ParamID::sp (b, "Drive"), bn + " Drive", { 0.0f, 24.0f, 0.1f }, 0.0f, db);
         add (ParamID::sp (b, "Ceil"),  bn + " Ceiling", { -24.0f, 0.0f, 0.1f }, 0.0f, db);
-        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "Asym"), 1 }, bn + " Asymmetric", false));
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "Asym"), 1 }, bn + " Asymmetric (legacy)", false));
         add (ParamID::sp (b, "AsymAmt"), bn + " Asym Amount", { 0.0f, 1.0f, 0.01f }, 0.3f, pct);
         add (ParamID::sp (b, "H2"),  bn + " 2nd Harmonic", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
         add (ParamID::sp (b, "H3"),  bn + " 3rd Harmonic", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
@@ -162,9 +162,32 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::declickOn, 1 }, "De-Click On", false));
     add (ParamID::declickAmt,  "De-Click Amount",      { 0.0f, 1.0f, 0.01f }, 0.7f, pct);
     add (ParamID::declickSens, "De-Click Sensitivity", { 0.0f, 1.0f, 0.01f }, 0.5f, pct);
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tsOn, 1 }, "Transient Shaper On", false));
-    add (ParamID::tsAttack,  "Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
-    add (ParamID::tsSustain, "Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tsOn, 1 }, "Transient Shaper On (legacy)", false));
+    add (ParamID::tsAttack,  "Transient Attack (legacy)",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    add (ParamID::tsSustain, "Transient Sustain (legacy)", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    // appended (1.5): SHAPER hub / MATRIX view, per band. Defaults are neutral (= 1.4 sound).
+    for (int b = 0; b < 3; ++b)
+    {
+        const String bn = sName[b];
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynOn"), 1 }, bn + " Dynamics On", false));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "DynDir"), 1 }, bn + " Dynamics Direction",
+                     StringArray { "Downward", "Upward", "Dual" }, 0));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "DynModel"), 1 }, bn + " Dynamics Model",
+                     StringArray { "Digital", "VCA", "FET", "Opto", "Tube", "PWM" }, 0));
+        add (ParamID::sp (b, "DynThr"),   bn + " Threshold", { -60.0f, 0.0f, 0.1f }, -18.0f, db);
+        add (ParamID::sp (b, "DynRatio"), bn + " Ratio", { 1.0f, 20.0f, 0.01f, 0.4f }, 2.0f,
+             [] (float v, int) { return "1:" + String (v, v < 10.0f ? 1 : 0); });
+        add (ParamID::sp (b, "DynAtt"),   bn + " Attack", { 0.1f, 100.0f, 0.01f, 0.35f }, 10.0f, [] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " ms"; });
+        add (ParamID::sp (b, "DynRel"),   bn + " Release", { 5.0f, 1000.0f, 0.1f, 0.35f }, 120.0f, ms);
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "Harm"), 1 }, bn + " Harmonics",
+                     StringArray { "Odd", "Even", "Both" }, 0));
+        add (ParamID::sp (b, "TrAtk"), bn + " Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+        add (ParamID::sp (b, "TrSus"), bn + " Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+        add (ParamID::sp (b, "MS"), bn + " Mid/Side", { -1.0f, 1.0f, 0.01f }, 0.0f,
+             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("L/R") : String (i) + (v > 0 ? " % M" : " % S"); });
+        add (ParamID::sp (b, "TS"), bn + " Trans/Sus", { -1.0f, 1.0f, 0.01f }, 0.0f,
+             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("Full") : String (i) + (v > 0 ? " % T" : " % S"); });
+    }
     return { p.begin(), p.end() };
 }
 
@@ -305,9 +328,18 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
         sb.on = v (ParamID::sp (b, "On")) > 0.5f;
         sb.curve = (clarity::Curve) juce::jlimit (0, 5, (int) v (ParamID::sp (b, "Curve")));
         sb.driveDb = v (ParamID::sp (b, "Drive")); sb.ceilDb = v (ParamID::sp (b, "Ceil"));
-        sb.asym = v (ParamID::sp (b, "Asym")) > 0.5f; sb.asymAmt = v (ParamID::sp (b, "AsymAmt"));
+        sb.asymAmt = v (ParamID::sp (b, "AsymAmt"));   // 'asym' follows the harmonics choice (below)
         sb.h2 = v (ParamID::sp (b, "H2")); sb.h3 = v (ParamID::sp (b, "H3"));
         sb.mix = v (ParamID::sp (b, "Mix")); sb.outDb = v (ParamID::sp (b, "Out"));
+        sb.dynOn = v (ParamID::sp (b, "DynOn")) > 0.5f;
+        sb.dynDir = juce::roundToInt (v (ParamID::sp (b, "DynDir")));
+        sb.dynModel = juce::roundToInt (v (ParamID::sp (b, "DynModel")));
+        sb.dynThrDb = v (ParamID::sp (b, "DynThr")); sb.dynRatio = v (ParamID::sp (b, "DynRatio"));
+        sb.dynAttMs = v (ParamID::sp (b, "DynAtt")); sb.dynRelMs = v (ParamID::sp (b, "DynRel"));
+        sb.harm = juce::roundToInt (v (ParamID::sp (b, "Harm")));
+        sb.asym = sb.harm != 0;
+        sb.trAttack = v (ParamID::sp (b, "TrAtk")); sb.trSustain = v (ParamID::sp (b, "TrSus"));
+        sb.msBias = v (ParamID::sp (b, "MS")); sb.tsBias = v (ParamID::sp (b, "TS"));
     }
     s.xoverHz = { v (ParamID::shX (0)), v (ParamID::shX (1)) };
     s.filter = filterCfg (apvts);
@@ -396,7 +428,11 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const auto sp = currentShaper();
     const bool offline = isNonRealtime();
     renderingNow.store (offline);
-    const int lane = (int) apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load();
+    // Off / Mid / HQ (1.5): the factor follows the sample rate so the internal Nyquist reaches ~48 kHz (Mid)
+    // or ~96 kHz (HQ): Mid = 2x at 44.1/48k, 1x from 88.2k; HQ = 4x at 44.1/48k, 2x at 88.2/96k, 1x at 176.4/192k.
+    // (1.4 states: 2x -> Mid, 4x / 8x -> HQ, the stored index is clamped)
+    const int osSel = juce::roundToInt (apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load());
+    const int lane = osSel <= 0 ? 0 : laneForTarget (osSel + 1, getSampleRate());
     // Resynthesis + Motion + Shaper (constant latency for every setting)
     chain.process (buffer, nch, lane, currentEnhance(), on (ParamID::enhanceOn), mp, sp, wet);
 
@@ -417,6 +453,16 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     outLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
 }
 
+int ClarityAudioProcessor::laneForTarget (int target, double sampleRate) noexcept
+{
+    // smallest power-of-two factor whose Nyquist reaches the target (44.1 kHz counts as 22 kHz)
+    const double nyq[4] = { 0.0, 22000.0, 44000.0, 88000.0 };
+    const double base = std::max (1.0, sampleRate * 0.5);
+    int lane = 0;
+    while (lane < 3 && base * (double) (1 << lane) < nyq[std::clamp (target, 0, 3)]) ++lane;
+    return lane;
+}
+
 clarity::TransientParams ClarityAudioProcessor::currentTransient() const
 {
     auto v = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
@@ -424,9 +470,6 @@ clarity::TransientParams ClarityAudioProcessor::currentTransient() const
     t.declickOn = v (ParamID::declickOn) > 0.5f;
     t.declickAmount = v (ParamID::declickAmt);
     t.declickSens = v (ParamID::declickSens);
-    t.shaperOn = v (ParamID::tsOn) > 0.5f;
-    t.attack = v (ParamID::tsAttack);
-    t.sustain = v (ParamID::tsSustain);
     return t;
 }
 
@@ -597,7 +640,8 @@ const std::vector<Preset>& ClarityAudioProcessor::presets()
                        {ParamID::sp(1,"On"),1},{ParamID::sp(1,"Curve"),3},{ParamID::sp(1,"Drive"),3},{motionRate,0.6f},{air,0.2f} } },
         // 1.4.0: metallic syllable snaps of AI vocals (artefact #7) + slightly firmer onsets (#8)
         { "AI Snap Fix (De-Click)", { {strength,0.8f},{detail,0.35f},{resDepth,0.3f},{range,9},
-                       {declickOn,1},{declickAmt,0.8f},{declickSens,0.55f},{tsOn,1},{tsAttack,0.2f},{tsSustain,0.0f} } },
+                       {declickOn,1},{declickAmt,0.8f},{declickSens,0.55f},
+                       {ParamID::sp(0,"TrAtk"),0.2f},{ParamID::sp(1,"TrAtk"),0.2f},{ParamID::sp(2,"TrAtk"),0.2f} } },
     };
     return list;
 }
@@ -670,6 +714,7 @@ bool ClarityAudioProcessor::loadUserPreset (const juce::String& name)
     // keep the window size and the global bypass of the running instance
     if (apvts.state.hasProperty ("uiWidth")) tree.setProperty ("uiWidth", apvts.state.getProperty ("uiWidth"), nullptr);
     const float byp = apvts.getRawParameterValue (ParamID::bypass)->load();
+    migrateState (tree);
     apvts.replaceState (tree);
     if (auto* b = apvts.getParameter (ParamID::bypass)) b->setValueNotifyingHost (byp);
     currentUserPreset = safePresetName (name);
@@ -707,8 +752,34 @@ void ClarityAudioProcessor::setStateInformation (const void* data, int sizeInByt
             auto tree = juce::ValueTree::fromXml (*xml);
             currentPreset = (int) tree.getProperty ("preset", 0);
             currentUserPreset = tree.getProperty ("userPreset", "").toString();
+            migrateState (tree);
             apvts.replaceState (tree);
         }
+}
+
+// Older states -> 1.5 (redundancies removed). Only touches states saved before the parameters existed.
+void ClarityAudioProcessor::migrateState (juce::ValueTree& tree)
+{
+    auto param = [&tree] (const juce::String& id) { return tree.getChildWithProperty ("id", id); };
+    auto get = [&] (const juce::String& id, float def) { auto p = param (id); return p.isValid() ? (float) p.getProperty ("value", def) : def; };
+    auto set = [&] (const juce::String& id, float v)
+    {
+        auto p = param (id);
+        if (! p.isValid()) { p = juce::ValueTree ("PARAM"); p.setProperty ("id", id, nullptr); tree.appendChild (p, nullptr); }
+        p.setProperty ("value", v, nullptr);
+    };
+    if (! param (ParamID::sp (0, "Harm")).isValid())   // saved before 1.5
+    {
+        // ASYM switch -> harmonics choice (off = odd, on = both)
+        for (int b = 0; b < 3; ++b) set (ParamID::sp (b, "Harm"), get (ParamID::sp (b, "Asym"), 0.0f) > 0.5f ? 2.0f : 0.0f);
+        // full-band transient shaper -> the same attack / sustain on all three bands
+        if (get (ParamID::tsOn, 0.0f) > 0.5f)
+        {
+            const float a = get (ParamID::tsAttack, 0.0f), su = get (ParamID::tsSustain, 0.0f);
+            for (int b = 0; b < 3; ++b) { set (ParamID::sp (b, "TrAtk"), a); set (ParamID::sp (b, "TrSus"), su); }
+        }
+        set (ParamID::tsOn, 0.0f);
+    }
 }
 
 juce::AudioProcessorEditor* ClarityAudioProcessor::createEditor() { return new ClarityEditor (*this); }

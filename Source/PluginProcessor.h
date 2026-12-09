@@ -162,6 +162,10 @@ public:
     float autoGainDb() const noexcept { return agShownDb.load(); }
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
+    float takeShaperDynDb (int band) noexcept { return chain.takeShaperDynDb (band); }
+    // 1.5: oversampling lane for a target Nyquist (0 = manual lane), clamped to 1x..8x
+    static int laneForTarget (int target, double sampleRate) noexcept;
+    static void migrateState (juce::ValueTree& tree);
     bool isRenderingOffline() const noexcept { return renderingNow.load(); }
     // LIVE: low-latency configuration (short CLEAN window, no oversampling, minimum-phase
     // filters) for tracking and live use. Switching re-prepares the DSP and reports the new latency.
