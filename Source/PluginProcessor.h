@@ -69,6 +69,7 @@ namespace ParamID
     inline constexpr const char* tsOn        = "tsOn";
     inline constexpr const char* tsAttack    = "tsAttack";
     inline constexpr const char* tsSustain   = "tsSustain";
+    inline constexpr const char* osTarget    = "osNyquistTarget";   // added in 1.5: oversampling by target Nyquist
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut
@@ -162,6 +163,9 @@ public:
     float autoGainDb() const noexcept { return agShownDb.load(); }
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
+    float takeShaperDynDb (int band) noexcept { return chain.takeShaperDynDb (band); }
+    // 1.5: oversampling lane for a target Nyquist (0 = manual lane), clamped to 1x..8x
+    static int laneForTarget (int target, double sampleRate) noexcept;
     bool isRenderingOffline() const noexcept { return renderingNow.load(); }
     // LIVE: low-latency configuration (short CLEAN window, no oversampling, minimum-phase
     // filters) for tracking and live use. Switching re-prepares the DSP and reports the new latency.

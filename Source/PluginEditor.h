@@ -259,6 +259,64 @@ private:
     int shownClicks = -1; std::array<int, 2> lastOn { -1, -1 };
 };
 
+// 1.5: MATRIX view of the SHAPER hub - one column per band (after Panomatrix):
+// MID/SIDE + TRANS/SUS weighting of the band delta, DYNAMICS (mmCompressor core, down/up/dual),
+// HARMONICS odd/even/both + SATURATION drive, band OUTPUT.
+class MatrixPanel : public juce::Component, private juce::Timer
+{
+public:
+    explicit MatrixPanel (ClarityAudioProcessor&);
+    void visibilityChanged() override { if (isVisible()) startTimerHz (20); else stopTimer(); }
+    void setSectionEnabled (bool on) { if (on != sectionOn) { sectionOn = on; last.fill (-1); refreshStates(); } }
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    void refreshStates();
+    using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    struct K { juce::Slider s; juce::Label l; std::unique_ptr<SA> a; };
+    void setupK (K&, const juce::String& id, const juce::String& name, int style, const juce::String& tip);
+    void setChoice (const juce::String& id, int index);
+
+    ClarityAudioProcessor& proc;
+    struct Col
+    {
+        K ms, ts, ratio, thr, att, rel, drive, out;
+        juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" };
+        std::unique_ptr<BA> dynOnAtt, satOnAtt;
+        juce::ComboBox model; std::unique_ptr<CA> modelAtt;
+        std::array<juce::TextButton, 3> harm { juce::TextButton { "ODD" }, juce::TextButton { "EVEN" }, juce::TextButton { "BOTH" } };
+        juce::Rectangle<int> area, secMatrix, secDyn, secSat, secOut, meter;
+        float shownDyn = 0.0f;
+    };
+    std::array<Col, 3> cols;
+    bool sectionOn = true;
+    std::array<int, 16> last {};
+};
+
+// 1.5: SHAPER hub - sub-tabs MATRIX / SAT / DE-CLICK + TRANSIENT (processing order is unchanged)
+class ShaperHub : public juce::Component
+{
+public:
+    explicit ShaperHub (ClarityAudioProcessor&);
+    void setSectionEnabled (bool on) { sat.setSectionEnabled (on); matrix.setSectionEnabled (on); }
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void showSub (int s);
+
+private:
+    MatrixPanel matrix;
+    ShaperPanel sat;
+    TransientPanel trans;
+    juce::TextButton subMatrix { "MATRIX" }, subSat { "SAT / CLIP" }, subTrans { "DE-CLICK / TRANSIENT" };
+    juce::Label osL;
+    juce::ComboBox osTarget;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osTargetAtt;
+};
+
 class ClarityMainView : public juce::Component, private juce::Timer
 {
 public:
@@ -290,11 +348,10 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
     ReductionGraph graph;
     MotionPanel motionPanel;
-    ShaperPanel shaperPanel;
-    TransientPanel transientPanel;
+    ShaperHub shaperHub;
     AnalyzerView analyzer;
     MeterStrip meters;
-    juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabTransient { "TRANSIENT" }, tabAnalyzer { "ANALYZER" };
+    juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabAnalyzer { "ANALYZER" };
     void showTab (int t);
     juce::ComboBox resBox, osLiveBox, osRenderBox;
     juce::Label resL, osLiveL, osRenderL;

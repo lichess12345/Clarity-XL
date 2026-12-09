@@ -165,6 +165,9 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tsOn, 1 }, "Transient Shaper On", false));
     add (ParamID::tsAttack,  "Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
     add (ParamID::tsSustain, "Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    // appended (1.5): oversampling factor from a target Nyquist frequency (adapts to the project sample rate)
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osTarget, 1 }, "Oversampling Nyquist Target",
+                 StringArray { "Manual", "22 kHz", "48 kHz", "96 kHz" }, 0));
     // appended (1.5): SHAPER hub / MATRIX view, per band. Defaults are neutral (= 1.4 sound).
     for (int b = 0; b < 3; ++b)
     {
@@ -424,7 +427,9 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const auto sp = currentShaper();
     const bool offline = isNonRealtime();
     renderingNow.store (offline);
-    const int lane = (int) apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load();
+    const int target = juce::roundToInt (apvts.getRawParameterValue (ParamID::osTarget)->load());
+    const int lane = target > 0 ? laneForTarget (target, getSampleRate())
+                                : (int) apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load();
     // Resynthesis + Motion + Shaper (constant latency for every setting)
     chain.process (buffer, nch, lane, currentEnhance(), on (ParamID::enhanceOn), mp, sp, wet);
 
@@ -443,6 +448,16 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     capture.push (1, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
     outMeter.measure (buffer, nch, n);
     outLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+}
+
+int ClarityAudioProcessor::laneForTarget (int target, double sampleRate) noexcept
+{
+    // smallest power-of-two factor whose Nyquist reaches the target (44.1 kHz counts as 22 kHz)
+    const double nyq[4] = { 0.0, 22000.0, 44000.0, 88000.0 };
+    const double base = std::max (1.0, sampleRate * 0.5);
+    int lane = 0;
+    while (lane < 3 && base * (double) (1 << lane) < nyq[std::clamp (target, 0, 3)]) ++lane;
+    return lane;
 }
 
 clarity::TransientParams ClarityAudioProcessor::currentTransient() const

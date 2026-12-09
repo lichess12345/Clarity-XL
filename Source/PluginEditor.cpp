@@ -326,16 +326,15 @@ void ReductionGraph::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
 }
 
 //==============================================================================
-ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p), motionPanel (p), shaperPanel (p), transientPanel (p), analyzer (p), meters (p)
+ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p), motionPanel (p), shaperHub (p), analyzer (p), meters (p)
 {
     setLookAndFeel (&lnf);
     addAndMakeVisible (graph);
     addChildComponent (motionPanel);
-    addChildComponent (shaperPanel);
-    addChildComponent (transientPanel);
+    addChildComponent (shaperHub);
     addChildComponent (analyzer);
     addAndMakeVisible (meters);
-    for (auto* t : { &tabClean, &tabMotion, &tabShaper, &tabTransient, &tabAnalyzer })
+    for (auto* t : { &tabClean, &tabMotion, &tabShaper, &tabAnalyzer })
     {
         t->setClickingTogglesState (true); t->setRadioGroupId (77); addAndMakeVisible (*t);
         t->getProperties().set ("tab", true);
@@ -347,9 +346,6 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     tabMotion.onClick   = [this] { if (tabMotion.getToggleState()) showTab (1); };
     tabShaper.onClick   = [this] { if (tabShaper.getToggleState()) showTab (2); };
     tabAnalyzer.onClick = [this] { if (tabAnalyzer.getToggleState()) showTab (3); };
-    tabTransient.onClick = [this] { if (tabTransient.getToggleState()) showTab (4); };
-    tabTransient.setComponentID ("tabTransient");
-    tabTransient.setTooltip ("De-Click (metallic AI syllable snaps) and Transient Shaper (attack / sustain)");
     tabShaper.setComponentID ("tabShaper");
 
     auto setupBox = [this] (juce::ComboBox& b, juce::Label& l, const juce::String& name, const char* id,
@@ -564,9 +560,8 @@ void ClarityMainView::showTab (int t)
 {
     graph.setVisible (t == 0);
     motionPanel.setVisible (t == 1);
-    shaperPanel.setVisible (t == 2);
+    shaperHub.setVisible (t == 2);
     analyzer.setVisible (t == 3);
-    transientPanel.setVisible (t == 4);
 }
 
 void ClarityMainView::gang (bool fromInput)
@@ -621,7 +616,7 @@ void ClarityMainView::updateSectionStates()
                        &eMid.slider, &eMid.label, &eHigh.slider, &eHigh.label, &eAir.slider, &eAir.label,
                        &eAirBand.slider, &eAirBand.label, &eAirBandHz.slider, &eAirBandHz.label }, st[1] == 1);
     motionPanel.setSectionEnabled (st[2] == 1);
-    shaperPanel.setSectionEnabled (st[3] == 1);
+    shaperHub.setSectionEnabled (st[3] == 1);
     // LIVE fixes the CLEAN resolution and the oversampling
     setGroupEnabled ({ &resBox, &resL, &osLiveBox, &osLiveL, &osRenderBox, &osRenderL }, st[4] == 0);
 }
@@ -683,16 +678,14 @@ void ClarityMainView::resized()
     left.removeFromBottom (10);
     graph.setBounds (left);
     motionPanel.setBounds (left);
-    shaperPanel.setBounds (left);
-    transientPanel.setBounds (left);
+    shaperHub.setBounds (left);
     analyzer.setBounds (left);
     {
         auto tb = juce::Rectangle<int> (468, 11, 296, 28);
-        const int tw = (tb.getWidth() - 12) / 5;
-        tabClean.setBounds (tb.removeFromLeft (tw - 4)); tb.removeFromLeft (3);
+        const int tw = (tb.getWidth() - 9) / 4;
+        tabClean.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
         tabMotion.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
         tabShaper.setBounds (tb.removeFromLeft (tw)); tb.removeFromLeft (3);
-        tabTransient.setBounds (tb.removeFromLeft (tw + 10)); tb.removeFromLeft (3);
         tabAnalyzer.setBounds (tb);
         // header right: resolution + oversampling (above the right panel)
         const int hx = 770, bw = 88;
@@ -1875,4 +1868,290 @@ void MeterStrip::paint (juce::Graphics& g)
         g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (8.5f)));
         g.drawText ("L  R", juce::Rectangle<float> (gx, bottom + 3, groupW, 12), juce::Justification::centred);
     }
+}
+
+// ======================================================================= 1.5: SHAPER hub
+MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
+{
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& C = cols[(size_t) b];
+        setupK (C.ms, ParamID::sp (b, "MS"), "MID/SIDE", 0,
+                "Where the band's processing acts: -100 % = side only, 0 = L/R (both), +100 % = mid only. "
+                "Only the change (processed minus dry) is weighted, the dry band is never touched.");
+        setupK (C.ts, ParamID::sp (b, "TS"), "TRANS/SUS", 0,
+                "+100 % = only on attacks (transients), -100 % = only on the tails (sustain), 0 = everywhere.");
+        setupK (C.ratio, ParamID::sp (b, "DynRatio"), "RATIO", 1, "Compression ratio (mmCompressor curve, soft knee).");
+        setupK (C.thr, ParamID::sp (b, "DynThr"), "THRESHOLD", 2, "Threshold of the band compressor.");
+        setupK (C.att, ParamID::sp (b, "DynAtt"), "ATTACK", 2, "Attack time.");
+        setupK (C.rel, ParamID::sp (b, "DynRel"), "RELEASE", 2, "Release time.");
+        setupK (C.drive, ParamID::sp (b, "Drive"), "DRIVE", 1, "Saturation drive (same control as on the SAT page).");
+        setupK (C.out, ParamID::sp (b, "Out"), "OUTPUT", 2, "Band output level.");
+
+        for (auto* t : { &C.dynOn, &C.satOn })
+        {
+            t->setClickingTogglesState (true); t->setComponentID ("block"); addAndMakeVisible (*t);
+        }
+        C.dynOn.setButtonText ("DYNAMICS"); C.satOn.setButtonText ("SATURATION");
+        C.dynOn.setTooltip ("Band compressor on/off (compressor core of mmCompressor). Runs in front of the saturation.");
+        C.satOn.setTooltip ("Band saturation on/off (= ON on the SAT page).");
+        C.dynOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynOn"), C.dynOn);
+        C.satOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "On"), C.satOn);
+
+        C.dir.setTooltip ("Direction: DOWN = classic compression above the threshold, UP = upward compression "
+                          "(quiet parts are lifted, max +18 dB, floor -60 dB), DUAL = both.");
+        C.dir.onClick = [this, b]
+        {
+            const int cur = juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, "DynDir"))->load());
+            setChoice (ParamID::sp (b, "DynDir"), (cur + 1) % 3);
+        };
+        addAndMakeVisible (C.dir);
+
+        if (auto* ch = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (ParamID::sp (b, "DynModel"))))
+            C.model.addItemList (ch->choices, 1);
+        styleBox (C.model); addAndMakeVisible (C.model);
+        C.model.setTooltip ("Detector model from mmCompressor: Digital, VCA (linear release), FET (program dependent), "
+                            "Opto (two-stage release), Tube (soft, wide knee), PWM.");
+        C.modelAtt = std::make_unique<CA> (proc.apvts, ParamID::sp (b, "DynModel"), C.model);
+
+        const char* tips[3] = { "Only odd harmonics (3rd, 5th ...): edgy, like tape / transistor clipping.",
+                                "Only even harmonics (2nd, 4th ...): warm, like tubes. Uses an asymmetric curve.",
+                                "Odd and even harmonics together (asymmetric curve)." };
+        for (int k = 0; k < 3; ++k)
+        {
+            auto& h = C.harm[(size_t) k];
+            h.setClickingTogglesState (false); h.setComponentID ("block"); h.setTooltip (tips[k]);
+            h.onClick = [this, b, k]
+            {
+                const int cur = juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, "Harm"))->load());
+                setChoice (ParamID::sp (b, "Harm"), cur == k + 1 ? 0 : k + 1);   // click the active one = back to "as set"
+            };
+            addAndMakeVisible (h);
+        }
+    }
+    last.fill (-1);
+}
+
+void MatrixPanel::setupK (K& k, const juce::String& id, const juce::String& name, int style, const juce::String& tip)
+{
+    // style 0 = small knob, 1 = big knob, 2 = horizontal slider
+    const bool rotary = style != 2;
+    k.s.setSliderStyle (rotary ? juce::Slider::RotaryHorizontalVerticalDrag : juce::Slider::LinearHorizontal);
+    k.s.setTextBoxStyle (rotary ? juce::Slider::TextBoxBelow : juce::Slider::TextBoxRight, false, rotary ? 64 : 52, 15);
+    k.s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    if (rotary) k.s.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    k.s.setTooltip (tip);
+    k.l.setText (name, juce::dontSendNotification);
+    k.l.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+    k.l.setColour (juce::Label::textColourId, ClarityColours::textDim);
+    k.l.setJustificationType (rotary ? juce::Justification::centred : juce::Justification::centredLeft);
+    addAndMakeVisible (k.s); addAndMakeVisible (k.l);
+    k.a = std::make_unique<SA> (proc.apvts, id, k.s);
+}
+
+void MatrixPanel::setChoice (const juce::String& id, int index)
+{
+    if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (id)))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 ((float) index));
+        prm->endChangeGesture();
+    }
+}
+
+void MatrixPanel::timerCallback()
+{
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& C = cols[(size_t) b];
+        const float v = proc.takeShaperDynDb (b);
+        C.shownDyn = std::abs (v) > std::abs (C.shownDyn) * 0.92f ? v : C.shownDyn * 0.92f;
+        repaint (C.meter);
+    }
+    refreshStates();
+}
+
+void MatrixPanel::refreshStates()
+{
+    std::array<int, 16> st {};
+    st[0] = sectionOn ? 1 : 0;
+    for (int b = 0; b < 3; ++b)
+    {
+        auto v = [this, b] (const char* w) { return juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, w))->load()); };
+        st[(size_t) (1 + b * 4)] = v ("DynOn"); st[(size_t) (2 + b * 4)] = v ("On");
+        st[(size_t) (3 + b * 4)] = v ("DynDir"); st[(size_t) (4 + b * 4)] = v ("Harm");
+    }
+    if (st == last) return;
+    last = st;
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& C = cols[(size_t) b];
+        const bool dynOn = sectionOn && st[(size_t) (1 + b * 4)] == 1, satOn = sectionOn && st[(size_t) (2 + b * 4)] == 1;
+        const int dir = st[(size_t) (3 + b * 4)], harm = st[(size_t) (4 + b * 4)];
+        dim (C.dynOn, sectionOn); dim (C.satOn, sectionOn);
+        for (auto* k : { &C.ratio, &C.thr, &C.att, &C.rel }) { dim (k->s, dynOn); dim (k->l, dynOn); }
+        dim (C.dir, dynOn); dim (C.model, dynOn);
+        C.dir.setButtonText (dir == 1 ? "UP" : dir == 2 ? "DUAL" : "DOWN");
+        dim (C.drive.s, satOn); dim (C.drive.l, satOn);
+        for (int k = 0; k < 3; ++k) { C.harm[(size_t) k].setToggleState (harm == k + 1, juce::dontSendNotification); dim (C.harm[(size_t) k], satOn); }
+        const bool any = sectionOn && (dynOn || satOn);
+        for (auto* k : { &C.ms, &C.ts, &C.out }) { dim (k->s, any); dim (k->l, any); }
+    }
+    repaint();
+}
+
+void MatrixPanel::paint (juce::Graphics& g)
+{
+    using namespace ClarityColours;
+    auto area = getLocalBounds().toFloat();
+    g.setColour (panel); g.fillRoundedRectangle (area, 8.0f);
+    g.setColour (panelLine); g.drawRoundedRectangle (area.reduced (0.5f), 8.0f, 1.0f);
+    const char* names[3] = { "LOW", "MID", "HIGH" };
+    const juce::Colour bc[3] = { bandCols[0], bandCols[1], bandCols[3] };
+    const auto xo = proc.currentShaper().xoverHz;
+    const juce::String ranges[3] = { "< " + juce::String (juce::roundToInt (xo[0])) + " Hz",
+                                     juce::String (juce::roundToInt (xo[0])) + " - " + juce::String (juce::roundToInt (xo[1])) + " Hz",
+                                     "> " + juce::String (juce::roundToInt (xo[1])) + " Hz" };
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& C = cols[(size_t) b];
+        const bool on = sectionOn && (proc.apvts.getRawParameterValue (ParamID::sp (b, "DynOn"))->load() > 0.5f
+                                   || proc.apvts.getRawParameterValue (ParamID::sp (b, "On"))->load() > 0.5f);
+        auto c = C.area.toFloat();
+        g.setColour (bc[b].withAlpha (on ? 1.0f : 0.3f)); g.fillRoundedRectangle (c.withHeight (3.0f), 1.5f);
+        g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+        g.drawText (names[b], c.withHeight (22).translated (4, 4), juce::Justification::centredLeft);
+        g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (10.5f)));
+        g.drawText (ranges[b], c.withHeight (22).translated (0, 4).withTrimmedRight (4), juce::Justification::centredRight);
+        for (auto r : { C.secMatrix, C.secDyn, C.secSat, C.secOut })
+        {
+            g.setColour (bg.withAlpha (on ? 0.4f : 0.2f)); g.fillRoundedRectangle (r.toFloat(), 6.0f);
+            g.setColour (panelLine); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        }
+        // line linking the two matrix knobs (as in Panomatrix)
+        g.setColour (textDim.withAlpha (0.5f));
+        g.drawHorizontalLine (C.ms.s.getBounds().getCentreY() - 8, (float) C.ms.s.getRight() - 4.0f, (float) C.ts.s.getX() + 4.0f);
+        g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+        g.drawText ("HARMONICS", C.harm[0].getBounds().translated (0, -16).withHeight (14), juce::Justification::centred);
+        // dynamics gain meter (cut red, boost teal)
+        auto m = C.meter.toFloat();
+        g.setColour (bg); g.fillRoundedRectangle (m, 2.0f);
+        const float v = std::clamp (C.shownDyn / 18.0f, -1.0f, 1.0f);
+        const float mid = m.getCentreX();
+        g.setColour (v < 0 ? warn : accent);
+        if (v < 0) g.fillRect (juce::Rectangle<float> (mid + v * m.getWidth() * 0.5f, m.getY(), -v * m.getWidth() * 0.5f, m.getHeight()));
+        else       g.fillRect (juce::Rectangle<float> (mid, m.getY(), v * m.getWidth() * 0.5f, m.getHeight()));
+        g.setColour (textDim); g.drawVerticalLine ((int) mid, m.getY(), m.getBottom());
+        g.setFont (juce::Font (juce::FontOptions (10.0f)));
+        g.drawText ((C.shownDyn > 0.05f ? "+" : "") + juce::String (C.shownDyn, 1) + " dB", m.translated (0, 10).withHeight (12), juce::Justification::centred);
+    }
+}
+
+void MatrixPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10, 8);
+    const int cw = (r.getWidth() - 2 * 8) / 3;
+    for (int b = 0; b < 3; ++b)
+    {
+        auto& C = cols[(size_t) b];
+        C.area = r.removeFromLeft (cw); r.removeFromLeft (8);
+        auto c = C.area.withTrimmedTop (28);
+        const int H = c.getHeight();
+        C.secMatrix = c.removeFromTop (juce::jmax (86, H * 19 / 100)); c.removeFromTop (6);
+        C.secOut = c.removeFromBottom (40); c.removeFromBottom (6);
+        C.secSat = c.removeFromBottom (juce::jmax (108, H * 24 / 100)); c.removeFromBottom (6);
+        C.secDyn = c;
+
+        {   // matrix knobs
+            auto s = C.secMatrix.reduced (6, 4);
+            auto lft = s.removeFromLeft (s.getWidth() / 2), rgt = s;
+            C.ms.l.setBounds (lft.removeFromTop (14)); C.ms.s.setBounds (lft);
+            C.ts.l.setBounds (rgt.removeFromTop (14)); C.ts.s.setBounds (rgt);
+        }
+        {   // dynamics: header (power + model), ratio knob + direction, three sliders
+            auto s = C.secDyn.reduced (6, 6);
+            auto hdr = s.removeFromTop (22);
+            C.dynOn.setBounds (hdr.removeFromLeft (84));
+            hdr.removeFromLeft (6); C.model.setBounds (hdr);
+            s.removeFromTop (6);
+            auto sl = s.removeFromBottom (juce::jmin (s.getHeight() / 2, 96));
+            auto knob = s;
+            auto dirB = knob.removeFromRight (46);
+            C.ratio.l.setBounds (knob.removeFromTop (14)); C.ratio.s.setBounds (knob);
+            C.dir.setBounds (dirB.withSizeKeepingCentre (44, 22).translated (0, -6));
+            C.meter = juce::Rectangle<int> (dirB.getX(), dirB.getCentreY() + 12, dirB.getWidth() - 2, 6);
+            const int rh = sl.getHeight() / 3;
+            for (auto* k : { &C.thr, &C.att, &C.rel })
+            {
+                auto row = sl.removeFromTop (rh);
+                k->l.setBounds (row.removeFromTop (13)); k->s.setBounds (row);
+            }
+        }
+        {   // harmonics + saturation
+            auto s = C.secSat.reduced (6, 6);
+            auto lft = s.removeFromLeft (s.getWidth() * 44 / 100);
+            lft.removeFromTop (16);
+            const int bh = juce::jmin (22, (lft.getHeight() - 8) / 3);
+            for (auto& h : C.harm) { h.setBounds (lft.removeFromTop (bh).reduced (2, 0)); lft.removeFromTop (3); }
+            C.satOn.setBounds (s.removeFromTop (22).reduced (2, 0));
+            C.drive.l.setBounds (0, 0, 0, 0); C.drive.l.setVisible (false);
+            C.drive.s.setBounds (s);
+        }
+        {   // output
+            auto s = C.secOut.reduced (8, 2);
+            C.out.l.setBounds (s.removeFromTop (13)); C.out.s.setBounds (s);
+        }
+    }
+}
+
+ShaperHub::ShaperHub (ClarityAudioProcessor& p) : matrix (p), sat (p), trans (p)
+{
+    addChildComponent (matrix); addChildComponent (sat); addChildComponent (trans);
+    int i = 0;
+    for (auto* t : { &subMatrix, &subSat, &subTrans })
+    {
+        t->setClickingTogglesState (true);
+        t->setRadioGroupId (4711);
+        t->getProperties().set ("tab", true);
+        const int idx = i++;
+        t->onClick = [this, t, idx] { if (t->getToggleState()) showSub (idx); };
+        addAndMakeVisible (*t);
+    }
+    subMatrix.setComponentID ("subMatrix"); subSat.setComponentID ("subSat"); subTrans.setComponentID ("subTrans");
+    subMatrix.setTooltip ("Per band: Mid/Side and Transient/Sustain weighting, Dynamics (mmCompressor), Harmonics, Saturation, Output");
+    subSat.setTooltip ("Detailed saturation / waveshaper / clipper per band, crossovers and the output clipper");
+    subTrans.setTooltip ("De-Click (metallic AI syllable snaps) and Transient Shaper (attack / sustain)");
+    osL.setText ("NYQUIST", juce::dontSendNotification);
+    osL.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+    osL.setColour (juce::Label::textColourId, ClarityColours::textDim);
+    osL.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (osL);
+    if (auto* ch = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (ParamID::osTarget))) osTarget.addItemList (ch->choices, 1);
+    styleBox (osTarget); addAndMakeVisible (osTarget);
+    osTarget.setTooltip ("Oversampling by target: the factor follows the project sample rate. "
+                         "48 kHz = 2x at 44.1/48 k, 1x at 88.2/96 k. 96 kHz = 4x at 44.1/48 k, 2x at 88.2/96 k, 1x at 176.4/192 k. "
+                         "Manual = the fixed factors in the header. Latency is the same for every factor.");
+    osTargetAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, ParamID::osTarget, osTarget);
+    subMatrix.setToggleState (true, juce::dontSendNotification);
+    showSub (0);
+}
+
+void ShaperHub::showSub (int s)
+{
+    matrix.setVisible (s == 0); sat.setVisible (s == 1); trans.setVisible (s == 2);
+}
+
+void ShaperHub::paint (juce::Graphics&) {}
+
+void ShaperHub::resized()
+{
+    auto r = getLocalBounds();
+    auto bar = r.removeFromTop (26);
+    subMatrix.setBounds (bar.removeFromLeft (90)); bar.removeFromLeft (4);
+    subSat.setBounds (bar.removeFromLeft (100)); bar.removeFromLeft (4);
+    subTrans.setBounds (bar.removeFromLeft (170));
+    osTarget.setBounds (bar.removeFromRight (90));
+    osL.setBounds (bar.removeFromRight (64));
+    r.removeFromTop (6);
+    matrix.setBounds (r); sat.setBounds (r); trans.setBounds (r);
 }

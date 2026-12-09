@@ -32,6 +32,7 @@ public:
 
     float getDrift (int band, int ch) const noexcept { return motion.getDrift (band, ch); }
     float getSuggestedLookMs() const noexcept { return shaper.getSuggestedLookMs(); }
+    float takeShaperDynDb (int band) noexcept { return shaper.takeDynDb (band); }
     // band-filter FIR length for a sample rate (~43 ms window -> fine low-end resolution)
     static constexpr int firPartition = 128;   // partition of the linear-phase FIRs (latency += partition)
     static constexpr int liveLane = 1;   // LIVE always runs 2x with an IIR half-band (1.5.0)

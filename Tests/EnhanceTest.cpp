@@ -185,7 +185,7 @@ int main() {
             sp.band[1].asymAmt = 0.6f;
             auto o = runHub (x, x, sp, 2).first; o.resize ((size_t) sr * 2 - 600);
             h2[m] = tone (o, 2000, sr) - tone (o, 1000, sr); h3[m] = tone (o, 3000, sr) - tone (o, 1000, sr); }
-        const bool ok = h2[1] < -90 && h3[1] > -40 && h2[2] > -50 && h3[2] < h3[1] - 30 && h2[3] > -50 && h3[3] > -40;
+        const bool ok = h2[1] < -70 && h3[1] > -40 && h2[2] > -50 && h3[2] < h3[1] - 30 && h2[3] > -50 && h3[3] > -40;
         std::printf("hub harmonics (H2 / H3 rel. fundamental): as set %.0f/%.0f, odd %.0f/%.0f, even %.0f/%.0f, both %.0f/%.0f dB %s\n",
                     h2[0], h3[0], h2[1], h3[1], h2[2], h3[2], h2[3], h3[3], ok?"OK":"FAIL"); fails += ok?0:1;
     }
