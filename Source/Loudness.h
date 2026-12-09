@@ -3,7 +3,9 @@
 // true peak (4x polyphase oversampling, BS.1770 Annex 2 style). Measurement only:
 // process() runs on the audio thread, results are published through atomics.
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <atomic>
 #include <vector>
 

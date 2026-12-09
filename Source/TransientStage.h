@@ -12,7 +12,9 @@
 // Sustain = slow-release minus fast-release envelope (tails). 0.5 ms look-ahead.
 // Attack = Sustain = 0 passes the delayed input bit-exactly.
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <atomic>
 #include <vector>
 
