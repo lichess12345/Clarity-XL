@@ -157,4 +157,69 @@ int main() {
             ch.process (buf, 2, lane, EnhanceParams{}, true, MotionParams{}, ShaperParams{}, true); for (int i=0;i<512;++i) out.push_back (buf.getSample(0,i)); }
         double err=0; for (size_t i=(size_t)lat+4000;i<out.size();++i){ double ref=0.3*std::sin(2*M_PI*1000*(double)(i-lat)/sr); err=std::max(err,std::abs(out[i]-ref)); }
         std::printf("chain lane %dx: latency %d, max err %.4f %s\n", 1<<lane, lat, err, err<0.01?"OK":"FAIL"); fails += err<0.01?0:1; }
+
+    // ------------------------------------------------------------ 1.5: SHAPER hub (dynamics, harmonics, matrix)
+    auto runHub = [&] (const std::vector<float>& L, const std::vector<float>& R, ShaperParams sp, int lane) {
+        ShaperStage st; st.prepare (sr, 512, 2, 2048, 256, false);
+        std::vector<float> oL (L), oR (R);
+        for (size_t pos = 0; pos + 512 <= L.size(); pos += 512) { float* ch[2] = { oL.data() + pos, oR.data() + pos }; st.process (ch, 2, 512, sp, lane); }
+        return std::make_pair (oL, oR); };
+    auto rmsDb = [] (const std::vector<float>& v, size_t a, size_t b) { double e=0; for (size_t i=a;i<b;++i) e+=(double)v[i]*v[i]; return 10*std::log10(e/(double)(b-a)+1e-30); };
+    auto sine = [&] (double f, double amp, double ph = 0.0) { std::vector<float> v ((size_t) sr * 2); for (size_t i=0;i<v.size();++i) v[i]=(float)(amp*std::sin(2*M_PI*f*i/sr+ph)); return v; };
+    {   // dynamics: downward and upward on the mid band (mmCompressor core)
+        auto loud = sine (1000, 0.5), soft = sine (1000, 0.01);
+        ShaperParams down; down.band[1].dynOn = true; down.band[1].dynThrDb = -24; down.band[1].dynRatio = 4;
+        ShaperParams up = down; up.band[1].dynDir = 1; up.band[1].dynRatio = 2;
+        const auto ref1 = runHub (loud, loud, ShaperParams{}, 0).first, o1 = runHub (loud, loud, down, 0).first;
+        const auto ref2 = runHub (soft, soft, ShaperParams{}, 0).first, o2 = runHub (soft, soft, up, 0).first;
+        const size_t a = (size_t) sr, b = (size_t) sr * 2 - 600;
+        const double d1 = rmsDb (o1,a,b) - rmsDb (ref1,a,b), d2 = rmsDb (o2,a,b) - rmsDb (ref2,a,b);
+        const bool ok = d1 < -9 && d1 > -16 && d2 > 5 && d2 < 11;
+        std::printf("hub dynamics: downward 4:1 @ -24 dB on -6 dBFS: %+.1f dB, upward 2:1 on -40 dBFS: %+.1f dB %s\n", d1, d2, ok?"OK":"FAIL"); fails += ok?0:1;
+    }
+    {   // harmonics filter: odd / even / both (tanh, +12 dB drive, 1 kHz, 4x)
+        auto x = sine (1000, 0.4);
+        double h2[4], h3[4];
+        for (int m = 0; m < 4; ++m) {
+            ShaperParams sp; sp.band[1].on = true; sp.band[1].curve = Curve::Tanh; sp.band[1].driveDb = 12; sp.band[1].harm = m;
+            sp.band[1].asymAmt = 0.6f;
+            auto o = runHub (x, x, sp, 2).first; o.resize ((size_t) sr * 2 - 600);
+            h2[m] = tone (o, 2000, sr) - tone (o, 1000, sr); h3[m] = tone (o, 3000, sr) - tone (o, 1000, sr); }
+        const bool ok = h2[1] < -90 && h3[1] > -40 && h2[2] > -50 && h3[2] < h3[1] - 30 && h2[3] > -50 && h3[3] > -40;
+        std::printf("hub harmonics (H2 / H3 rel. fundamental): as set %.0f/%.0f, odd %.0f/%.0f, even %.0f/%.0f, both %.0f/%.0f dB %s\n",
+                    h2[0], h3[0], h2[1], h3[1], h2[2], h3[2], h2[3], h3[3], ok?"OK":"FAIL"); fails += ok?0:1;
+    }
+    {   // matrix: mid only leaves the side signal untouched and vice versa
+        auto L = sine (1000, 0.4), R = sine (1000, 0.25, 0.9);
+        auto ref = runHub (L, R, ShaperParams{}, 0);
+        double errS = 0, errM = 0, chgM = 0, chgS = 0;
+        for (float msb : { 1.0f, -1.0f }) {
+            ShaperParams sp; sp.band[1].on = true; sp.band[1].curve = Curve::HardClip; sp.band[1].driveDb = 12; sp.band[1].msBias = msb;
+            auto o = runHub (L, R, sp, 0);
+            for (size_t i = (size_t) sr; i < (size_t) sr * 2 - 600; ++i) {
+                const double m = 0.5*(o.first[i]+o.second[i]) - 0.5*(ref.first[i]+ref.second[i]);
+                const double sd = 0.5*(o.first[i]-o.second[i]) - 0.5*(ref.first[i]-ref.second[i]);
+                if (msb > 0) { errS = std::max (errS, std::abs (sd)); chgM = std::max (chgM, std::abs (m)); }
+                else         { errM = std::max (errM, std::abs (m));  chgS = std::max (chgS, std::abs (sd)); } } }
+        const bool ok = errS < 1e-5 && errM < 1e-5 && chgM > 0.01 && chgS > 0.01;
+        std::printf("hub matrix: mid only -> side change %.1e (mid change %.3f), side only -> mid change %.1e (side change %.3f) %s\n", errS, chgM, errM, chgS, ok?"OK":"FAIL");
+        fails += ok?0:1;
+    }
+    {   // matrix: transient only / sustain only with a hard downward compressor on drum-like bursts
+        std::vector<float> D ((size_t) sr * 2, 0.0f);
+        for (double t0 = 0.25; t0 < 1.9; t0 += 0.5) { const size_t a=(size_t)(t0*sr);
+            for (size_t i=0;i<(size_t)(0.4*sr) && a+i<D.size();++i) D[a+i]=(float)(0.6*std::exp(-(double)i/(0.1*sr))*std::sin(2*M_PI*1000*i/sr)); }
+        auto ref = runHub (D, D, ShaperParams{}, 0).first;
+        int lat = 0; { ShaperStage t; t.prepare (sr, 512, 2, 2048, 256, false); lat = t.getLatency(); }
+        auto win = [&] (const std::vector<float>& v, double from, double to) { double e=0; size_t c=0;
+            for (double t0 = 0.75; t0 < 1.9; t0 += 0.5) for (size_t i=(size_t)((t0+from)*sr)+(size_t)lat; i<(size_t)((t0+to)*sr)+(size_t)lat && i<v.size(); ++i) { e+=(double)v[i]*v[i]; ++c; }
+            return 10*std::log10(e/std::max<size_t>(c,1)+1e-30); };
+        double att[3], sus[3];
+        float tsb[3] = { 0.0f, 1.0f, -1.0f };
+        for (int k = 0; k < 3; ++k) { ShaperParams sp; sp.band[1].dynOn = true; sp.band[1].dynThrDb = -30; sp.band[1].dynRatio = 8; sp.band[1].dynAttMs = 0.5f; sp.band[1].dynRelMs = 50; sp.band[1].tsBias = tsb[k];
+            auto o = runHub (D, D, sp, 0).first; att[k] = win (o,0,0.004) - win (ref,0,0.004); sus[k] = win (o,0.15,0.3) - win (ref,0.15,0.3); }
+        const bool ok = sus[0] < -6 && std::abs (sus[1]) < std::abs (sus[0]) * 0.3 && std::abs (att[2]) < std::abs (att[0]) * 0.5 + 0.5;
+        std::printf("hub matrix trans/sus (compressor): full %.1f/%.1f dB, transient only %.1f/%.1f dB, sustain only %.1f/%.1f dB (onset/tail) %s\n",
+                    att[0], sus[0], att[1], sus[1], att[2], sus[2], ok?"OK":"FAIL"); fails += ok?0:1;
+    }
     std::printf(fails?"FAIL\n":"ENHANCE OK\n"); return fails; }

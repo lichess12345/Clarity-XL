@@ -226,6 +226,17 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
     bypassDly.assign ((size_t) numCh, std::vector<float> ((size_t) std::max (1, getLatency()), 0.0f));
     scratch.assign ((size_t) maxBlk * 8, 0.0f);
     for (auto& b : bst) for (auto& s : b) s = BandState {};
+    const size_t laneMax = (size_t) maxBlk << (activeLanes - 1);
+    for (int b = 0; b < 3; ++b)
+    {
+        hubDry[(size_t) b].assign ((size_t) numCh, std::vector<float> (laneMax, 0.0f));
+        hubMirror[(size_t) b].assign ((size_t) numCh, std::vector<float> (laneMax, 0.0f));
+        hub[(size_t) b].inPrev = {}; hub[(size_t) b].maskPrev = 0.0f;
+        auto& h = hub[(size_t) b];
+        h.mirror = {}; h.dryPrev = {}; h.envF = h.envS = 0.0f; h.detRate = 0.0;
+        dynMeter[(size_t) b].store (0.0f);
+    }
+    hubTmp.assign (laneMax, 0.0f); hubMask.assign (laneMax, 0.0f);
     dpos = 0; wet = 0.0f;
 }
 
@@ -317,6 +328,127 @@ void ShaperStage::shapeBand (float* x, int n, BandState& st, const ShapeBand& b,
         const float hp = diff - st.dcX + dcA * st.dcY;
         st.dcX = diff; st.dcY = hp;
         x[i] = (sd + b.mix * hp) * og;
+    }
+}
+
+void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const ShapeBand& b, bool enabled, double rate) noexcept
+{
+    auto& h = hub[(size_t) band];
+    auto& dry = hubDry[(size_t) band];
+    auto& mir = hubMirror[(size_t) band];
+
+    // dry band, delayed by the same one lane sample as the shaper output
+    for (int c = 0; c < nc; ++c)
+    {
+        float* d = dry[(size_t) c].data();
+        float prev = h.dryPrev[(size_t) c];
+        for (int i = 0; i < n; ++i) { d[i] = prev; prev = x[c][i]; }
+        h.dryPrev[(size_t) c] = prev;
+    }
+
+    // transient / sustain mask of the dry band (linked): fast vs. slow envelope -> 0 (sustain) .. 1 (transient).
+    // mask[i] is aligned with the delayed output sample i.
+    float* mask = hubMask.data();
+    {
+        const float aF = std::exp (-1.0f / (0.0005f * (float) rate)), rF = std::exp (-1.0f / (0.030f * (float) rate));
+        const float aS = std::exp (-1.0f / (0.015f * (float) rate));
+        for (int i = 0; i < n; ++i)
+        {
+            mask[i] = h.maskPrev;
+            float e = std::abs (x[0][i]);
+            if (nc > 1) e = std::max (e, std::abs (x[1][i]));
+            h.envF = e + (e > h.envF ? aF : rF) * (h.envF - e);
+            h.envS = e + (e > h.envS ? aS : rF) * (h.envS - e);
+            const float ratioDb = 20.0f * std::log10 ((h.envF + 1e-9f) / (h.envS + 1e-9f));
+            h.maskPrev = std::clamp (ratioDb / 6.0f, 0.0f, 1.0f);
+        }
+    }
+
+    // dynamics (mmCompressor core), linked, in front of the saturation
+    if (enabled && b.dynOn)
+    {
+        const auto model = (mmc::CompressorType) std::clamp (b.dynModel, 0, mmc::kNumTypes - 1);
+        if (h.detRate != rate) { h.det.prepare (rate); h.detRate = rate; }
+        h.det.configure (model, b.dynAttMs, b.dynRelMs);
+        mmc::gain::CurveParams cp;
+        cp.thresholdDb = b.dynThrDb;
+        cp.ratio = b.dynRatio;
+        cp.kneeDb = mmc::models::effectiveKneeDb (model, 6.0f);
+        cp.upwardFloorDb = -60.0f;
+        cp.direction = (mmc::Direction) std::clamp (b.dynDir, 0, 2);
+        float extreme = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            float e = std::abs (x[0][i]);
+            if (nc > 1) e = std::max (e, std::abs (x[1][i]));
+            const float gDb = mmc::gain::computeGainDb (h.det.process (e, 0.3f), cp);
+            if (std::abs (gDb) > std::abs (extreme)) extreme = gDb;
+            const float g = mmc::dbToLin (gDb);
+            for (int c = 0; c < nc; ++c) x[c][i] *= g;
+        }
+        if (std::abs (extreme) > std::abs (dynMeter[(size_t) band].load (std::memory_order_relaxed)))
+            dynMeter[(size_t) band].store (extreme);
+    }
+    else if (h.detRate != 0.0)
+    {
+        h.det.reset();
+        h.detRate = 0.0;
+    }
+
+    // saturation with an optional harmonic filter. A twin shaper fed with -u gives r(-u):
+    //   y+ = ud + r(u), y- = -ud + r(-u)   (ud = shaper input one sample back)
+    //   odd only  -> ud + (r(u) - r(-u)) / 2 = (y+ - y-) / 2
+    //   even only -> ud + (r(u) + r(-u)) / 2 = ud + (y+ + y-) / 2
+    const bool sat = enabled && b.on;
+    ShapeBand sb = b;
+    sb.outDb = 0.0f;
+    if (b.harm == 2 || b.harm == 3) sb.asym = true;   // even harmonics need an asymmetric curve
+    const bool twin = sat && (b.harm == 1 || b.harm == 2);
+    for (int c = 0; c < nc; ++c)
+    {
+        float* xc = x[c];
+        const float uLast = xc[n - 1];
+        if (twin)
+        {
+            float* tw = mir[(size_t) c].data();
+            float* ud = hubTmp.data();
+            float prev = h.inPrev[(size_t) c];
+            for (int i = 0; i < n; ++i) { ud[i] = prev; prev = xc[i]; tw[i] = -xc[i]; }
+            shapeBand (xc, n, bst[(size_t) band][(size_t) c], sb, true, rate);    // y+
+            shapeBand (tw, n, h.mirror[(size_t) c], sb, true, rate);              // y-
+            if (b.harm == 1) for (int i = 0; i < n; ++i) xc[i] = 0.5f * (xc[i] - tw[i]);
+            else             for (int i = 0; i < n; ++i) xc[i] = ud[i] + 0.5f * (xc[i] + tw[i]);
+        }
+        else
+        {
+            shapeBand (xc, n, bst[(size_t) band][(size_t) c], sb, sat, rate);
+            h.mirror[(size_t) c].primed = false;
+            h.mirror[(size_t) c].sPrev = -uLast;
+        }
+        h.inPrev[(size_t) c] = uLast;
+    }
+
+    // band output gain and the matrix weighting of the delta (processed - dry)
+    const float og = std::pow (10.0f, b.outDb / 20.0f);
+    const float wM = std::min (1.0f, 1.0f + b.msBias), wS = std::min (1.0f, 1.0f - b.msBias);
+    const float wT = std::min (1.0f, 1.0f + b.tsBias), wU = std::min (1.0f, 1.0f - b.tsBias);
+    const bool msNeutral = std::abs (b.msBias) < 1e-4f, tsNeutral = std::abs (b.tsBias) < 1e-4f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float w = tsNeutral ? 1.0f : wT * mask[i] + wU * (1.0f - mask[i]);
+        if (nc > 1 && ! msNeutral)
+        {
+            const float dL = x[0][i] * og - dry[0][(size_t) i], dR = x[1][i] * og - dry[1][(size_t) i];
+            const float dM = 0.5f * (dL + dR) * wM * w, dS = 0.5f * (dL - dR) * wS * w;
+            x[0][i] = dry[0][(size_t) i] + dM + dS;
+            x[1][i] = dry[1][(size_t) i] + dM - dS;
+        }
+        else
+            for (int c = 0; c < nc; ++c)
+            {
+                const float d0 = dry[(size_t) c][(size_t) i];
+                x[c][i] = d0 + (x[c][i] * og - d0) * w;
+            }
     }
 }
 
@@ -432,8 +564,18 @@ void ShaperStage::processChunk (float* const* chPtr, int nc, int off, int n, con
     for (int b = 0; b < 3; ++b)
     {
         const auto& sb = p.band[(size_t) b];
-        for (int c = 0; c < nc; ++c)
-            shapeBand (up[(size_t) b].getChannelPointer ((size_t) c), un, bst[(size_t) b][(size_t) c], sb, sb.on && p.enabled, L.rate);
+        if (sb.hubNeutral())   // 1.4 path, bit-exact
+        {
+            auto& h = hub[(size_t) b];   // keep the hub's history current for a click-free switch
+            for (int c = 0; c < nc; ++c) h.dryPrev[(size_t) c] = h.inPrev[(size_t) c] = up[(size_t) b].getChannelPointer ((size_t) c)[un - 1];
+            for (int c = 0; c < nc; ++c)
+                shapeBand (up[(size_t) b].getChannelPointer ((size_t) c), un, bst[(size_t) b][(size_t) c], sb, sb.on && p.enabled, L.rate);
+        }
+        else
+        {
+            float* xp[2] = { up[(size_t) b].getChannelPointer (0), nc > 1 ? up[(size_t) b].getChannelPointer (1) : nullptr };
+            hubBand (b, xp, nc, un, sb, p.enabled, L.rate);
+        }
     }
     for (int c = 0; c < nc; ++c)
     {

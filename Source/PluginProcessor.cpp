@@ -165,6 +165,27 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tsOn, 1 }, "Transient Shaper On", false));
     add (ParamID::tsAttack,  "Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
     add (ParamID::tsSustain, "Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+    // appended (1.5): SHAPER hub / MATRIX view, per band. Defaults are neutral (= 1.4 sound).
+    for (int b = 0; b < 3; ++b)
+    {
+        const String bn = sName[b];
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynOn"), 1 }, bn + " Dynamics On", false));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "DynDir"), 1 }, bn + " Dynamics Direction",
+                     StringArray { "Downward", "Upward", "Dual" }, 0));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "DynModel"), 1 }, bn + " Dynamics Model",
+                     StringArray { "Digital", "VCA", "FET", "Opto", "Tube", "PWM" }, 0));
+        add (ParamID::sp (b, "DynThr"),   bn + " Threshold", { -60.0f, 0.0f, 0.1f }, -18.0f, db);
+        add (ParamID::sp (b, "DynRatio"), bn + " Ratio", { 1.0f, 20.0f, 0.01f, 0.4f }, 2.0f,
+             [] (float v, int) { return "1:" + String (v, v < 10.0f ? 1 : 0); });
+        add (ParamID::sp (b, "DynAtt"),   bn + " Attack", { 0.1f, 100.0f, 0.01f, 0.35f }, 10.0f, [] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " ms"; });
+        add (ParamID::sp (b, "DynRel"),   bn + " Release", { 5.0f, 1000.0f, 0.1f, 0.35f }, 120.0f, ms);
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "Harm"), 1 }, bn + " Harmonics",
+                     StringArray { "As Set", "Odd", "Even", "Both" }, 0));
+        add (ParamID::sp (b, "MS"), bn + " Mid/Side", { -1.0f, 1.0f, 0.01f }, 0.0f,
+             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("L/R") : String (i) + (v > 0 ? " % M" : " % S"); });
+        add (ParamID::sp (b, "TS"), bn + " Trans/Sus", { -1.0f, 1.0f, 0.01f }, 0.0f,
+             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("Full") : String (i) + (v > 0 ? " % T" : " % S"); });
+    }
     return { p.begin(), p.end() };
 }
 
@@ -308,6 +329,13 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
         sb.asym = v (ParamID::sp (b, "Asym")) > 0.5f; sb.asymAmt = v (ParamID::sp (b, "AsymAmt"));
         sb.h2 = v (ParamID::sp (b, "H2")); sb.h3 = v (ParamID::sp (b, "H3"));
         sb.mix = v (ParamID::sp (b, "Mix")); sb.outDb = v (ParamID::sp (b, "Out"));
+        sb.dynOn = v (ParamID::sp (b, "DynOn")) > 0.5f;
+        sb.dynDir = juce::roundToInt (v (ParamID::sp (b, "DynDir")));
+        sb.dynModel = juce::roundToInt (v (ParamID::sp (b, "DynModel")));
+        sb.dynThrDb = v (ParamID::sp (b, "DynThr")); sb.dynRatio = v (ParamID::sp (b, "DynRatio"));
+        sb.dynAttMs = v (ParamID::sp (b, "DynAtt")); sb.dynRelMs = v (ParamID::sp (b, "DynRel"));
+        sb.harm = juce::roundToInt (v (ParamID::sp (b, "Harm")));
+        sb.msBias = v (ParamID::sp (b, "MS")); sb.tsBias = v (ParamID::sp (b, "TS"));
     }
     s.xoverHz = { v (ParamID::shX (0)), v (ParamID::shX (1)) };
     s.filter = filterCfg (apvts);
