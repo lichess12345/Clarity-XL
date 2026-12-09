@@ -34,8 +34,8 @@ void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels, 
         L.pad.prepare (numCh, enhMax - L.latency);
     }
     const int fir = live ? 0 : firLengthFor (sampleRate);
-    motion.prepare (sampleRate, maxBlock, numCh, fir, 256);
-    shaper.prepare (sampleRate, maxBlock, numCh, fir, 256, live);
+    motion.prepare (sampleRate, maxBlock, numCh, fir, firPartition);
+    shaper.prepare (sampleRate, maxBlock, numCh, fir, firPartition, live);
 }
 
 void CharacterChain::process (juce::AudioBuffer<float>& buffer, int numChannels, int laneIndex,
