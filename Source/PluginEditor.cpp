@@ -2191,7 +2191,7 @@ ShaperHub::ShaperHub (ClarityAudioProcessor& p) : matrix (p), sat (p)
         addAndMakeVisible (*t);
     }
     subMatrix.setComponentID ("subMatrix"); subSat.setComponentID ("subSat");
-    subMatrix.setTooltip ("Per band: Mid/Side and Transient/Sustain weighting, Dynamics (mmCompressor), Harmonics, Saturation, Output");
+    subMatrix.setTooltip ("Per band: STEREO and HITS/TAILS focus, transient shaper (PUNCH / TAIL), dynamics, saturation / clipper, output");
     subSat.setTooltip ("Detailed saturation / waveshaper / clipper per band, crossovers and the output clipper");
     subMatrix.setToggleState (true, juce::dontSendNotification);
     showSub (0);

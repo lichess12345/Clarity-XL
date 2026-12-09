@@ -168,6 +168,9 @@ jobs:
             Linux)   cp "$ART/Standalone/${PRODUCT_NAME}" "$STAGE/Standalone/" ;;
           esac
           cp LICENSE README.md "$STAGE/" 2>/dev/null || true
+          mkdir -p "$STAGE/Manual/img"   # user manual (PDF) + the screenshots it uses
+          cp docs/Clarity-XL-Manual.pdf "$STAGE/Manual/" 2>/dev/null || true
+          cp docs/img/*.png "$STAGE/Manual/img/" 2>/dev/null || true
 
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             # ad-hoc signature so the universal bundles load on Apple Silicon
