@@ -15,6 +15,26 @@ static int procTest()
     auto errVsDelayed = [&] (const std::vector<float>& o, int lat, double f) { double e = 0; for (size_t i = (size_t) lat + 20000; i < o.size(); ++i) e = std::max (e, std::abs (o[i] - 0.25 * std::sin (2 * M_PI * f * (double) (i - (size_t) lat) / sr))); return e; };
     auto level = [&] (const std::vector<float>& o, double f) { double c = 0, s2 = 0; size_t n0 = o.size() / 2; for (size_t i = n0; i < o.size(); ++i) { c += o[i] * std::cos (2 * M_PI * f * i / sr); s2 += o[i] * std::sin (2 * M_PI * f * i / sr); } return 20 * std::log10 (std::sqrt (c * c + s2 * s2) / (o.size() - n0) * 2); };
     std::vector<float> o; int lat = 0;
+    if (std::getenv ("CLARITY_CLIPSTUDY"))   // where should OUT CLIP sit? peak at the output vs. its ceiling (-6 dBFS, input +12 dB = 0 dBFS peaks)
+    {
+        auto peakDb = [&] (const std::vector<float>& v) { float m = 0; for (size_t i = v.size() / 2; i < v.size(); ++i) m = std::max (m, std::abs (v[i])); return 20 * std::log10 (m + 1e-12f); };
+        struct Case { const char* name; std::function<void (ClarityAudioProcessor&)> f; };
+        const Case cases[] = {
+            { "clip only, auto gain off", [&] (auto& p) { setP (p, ParamID::autoGain, 0); } },
+            { "clip, auto gain off, CLEAN+RESYNTH+MOTION off", [&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::cleanOn, 0); setP (p, ParamID::enhanceOn, 0); setP (p, ParamID::motionOn, 0); } },
+            { "clip + auto gain on (default)", [&] (auto& p) { setP (p, ParamID::autoGain, 1); } },
+            { "clip + Volume Out +3 dB", [&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::output, 3); } },
+            { "clip + band drive 12 dB, auto gain on", [&] (auto& p) { setP (p, ParamID::autoGain, 1); setP (p, ParamID::sp (1, "On").toRawUTF8(), 1); setP (p, ParamID::sp (1, "Drive").toRawUTF8(), 12); } },
+        };
+        for (auto& c : cases)
+            for (double f : { 60.0, 100.0, 140.0, 200.0, 400.0, 1000.0 })
+            {
+                run ([&] (auto& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::satOn, 1); setP (p, ParamID::clipOn, 1);
+                                     setP (p, ParamID::clipMode, 1); setP (p, ParamID::clipCeil, -6); setP (p, ParamID::input, 12); c.f (p); }, f, o, lat);
+                std::printf ("CLIPSTUDY %-40s %6.0f Hz: output peak %+6.2f dBFS (ceiling -6.00)\n", c.name, f, peakDb (o));
+            }
+        return 0;
+    }
     run ([&] (auto& p) { setP (p, ParamID::bypass, 1); }, 1000, o, lat);
     double e = errVsDelayed (o, lat, 1000); std::printf ("bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, e < 1e-6 ? "OK" : "FAIL"); fails += e < 1e-6 ? 0 : 1;
     for (int mode : { 0, 1 })
@@ -156,6 +176,23 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc > 1 && juce::String (argv[1]) == "--proctest") return procTest();
+    if (argc > 1 && juce::String (argv[1]) == "--params")   // TSV for the manual: name, range, default, unit text
+    {
+        ClarityAudioProcessor proc;
+        for (auto* prm : proc.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            {
+                const auto& nr = r->getNormalisableRange();
+                juce::String range;
+                if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (r)) range = c->choices.joinIntoString (" / ");
+                else if (dynamic_cast<juce::AudioParameterBool*> (r)) range = "Off / On";
+                else range = r->getText (0.0f, 32) + " ... " + r->getText (1.0f, 32);
+                juce::ignoreUnused (nr);
+                std::printf ("%s\t%s\t%s\t%s\n", r->getParameterID().toRawUTF8(), r->getName (64).toRawUTF8(),
+                             range.toRawUTF8(), r->getText (r->getDefaultValue(), 32).toRawUTF8());
+            }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--bench")
     {
         ClarityAudioProcessor proc; const double sr = 48000; const int bs = 256;
@@ -197,7 +234,9 @@ int main (int argc, char** argv)
             if (c->getComponentID() == id) return c;
             for (auto* ch : c->getChildren()) if (auto* r = find (ch, id)) return r;
             return nullptr; };
-        if (auto* b = dynamic_cast<juce::Button*> (find (ed.get(), argv[3]))) b->triggerClick();
+        // several buttons: "tabShaper,subSat" (clicked in order)
+        for (auto& id : juce::StringArray::fromTokens (argv[3], ",", ""))
+            if (auto* b = dynamic_cast<juce::Button*> (find (ed.get(), id))) b->triggerClick();
     }
     if (argc > 4) ed->setSize (juce::String (argv[4]).getIntValue(), juce::roundToInt (juce::String (argv[4]).getIntValue() * 740.0f / 1060.0f));
     juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
