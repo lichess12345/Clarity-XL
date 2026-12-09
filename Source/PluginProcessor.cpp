@@ -194,6 +194,8 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
         const String bn = sName[b];
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynAutoAtt"), 1 }, bn + " Auto Attack", false));
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynAutoRel"), 1 }, bn + " Auto Release", false));
+        add (ParamID::sp (b, "DynUpRatio"), bn + " Upward Ratio (Dual)", { 1.0f, 20.0f, 0.01f, 0.4f }, 2.0f,
+             [] (float v, int) { return "1:" + String (v, v < 10.0f ? 1 : 0); });
     }
     return { p.begin(), p.end() };
 }
@@ -344,6 +346,7 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
         sb.dynThrDb = v (ParamID::sp (b, "DynThr")); sb.dynRatio = v (ParamID::sp (b, "DynRatio"));
         sb.dynAttMs = v (ParamID::sp (b, "DynAtt")); sb.dynRelMs = v (ParamID::sp (b, "DynRel"));
         sb.dynAutoAtt = v (ParamID::sp (b, "DynAutoAtt")) > 0.5f; sb.dynAutoRel = v (ParamID::sp (b, "DynAutoRel")) > 0.5f;
+        sb.dynUpRatio = v (ParamID::sp (b, "DynUpRatio"));
         sb.harm = juce::roundToInt (v (ParamID::sp (b, "Harm")));
         sb.asym = sb.harm != 0;
         sb.trAttack = v (ParamID::sp (b, "TrAtk")); sb.trSustain = v (ParamID::sp (b, "TrSus"));

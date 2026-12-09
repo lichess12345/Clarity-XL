@@ -398,6 +398,7 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
         cp.kneeDb = mmc::models::effectiveKneeDb (model, 6.0f);
         cp.upwardFloorDb = -60.0f;
         cp.direction = (mmc::Direction) std::clamp (b.dynDir, 0, 2);
+        cp.upwardRatio = b.dynDir == 2 ? b.dynUpRatio : 0.0f;   // DUAL: own upward ratio, UP: uses RATIO
         float extreme = 0.0f;
         for (int i = 0; i < n; ++i)
         {

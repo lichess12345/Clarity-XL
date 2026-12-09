@@ -285,7 +285,7 @@ private:
     ClarityAudioProcessor& proc;
     struct Col
     {
-        K ms, ts, trAtk, trSus, ratio, thr, att, rel, drive, out;
+        K ms, ts, trAtk, trSus, ratio, upRatio, thr, att, rel, drive, out;
         juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" }, autoAtt { "AUTO" }, autoRel { "AUTO" };
         std::unique_ptr<BA> dynOnAtt, satOnAtt, autoAttAtt, autoRelAtt;
         juce::ComboBox model; std::unique_ptr<CA> modelAtt;

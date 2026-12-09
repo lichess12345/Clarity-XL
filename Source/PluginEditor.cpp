@@ -1875,8 +1875,9 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
                 "Only the change (processed minus dry) is weighted, the dry band is never touched.");
         setupK (C.ts, ParamID::sp (b, "TS"), "TR/SUS", 0,
                 "+100 % = only on attacks (transients), -100 % = only on the tails (sustain), 0 = everywhere.");
-        setupK (C.ratio, ParamID::sp (b, "DynRatio"), "RATIO", 1, "Compression ratio (mmCompressor curve, soft knee).");
-        setupK (C.thr, ParamID::sp (b, "DynThr"), "THRESHOLD", 2, "Threshold of the band compressor.");
+        setupK (C.ratio, ParamID::sp (b, "DynRatio"), "RATIO", 1, "Compression ratio (mmCompressor curve, soft knee). In DUAL: the downward ratio.");
+        setupK (C.upRatio, ParamID::sp (b, "DynUpRatio"), "UP RATIO", 2, "DUAL only: ratio of the upward part (quiet parts lifted), set separately from the downward RATIO.");
+        setupK (C.thr, ParamID::sp (b, "DynThr"), "THRESH", 2, "Threshold of the band compressor.");
         setupK (C.att, ParamID::sp (b, "DynAtt"), "ATTACK", 2, "Attack time.");
         setupK (C.rel, ParamID::sp (b, "DynRel"), "RELEASE", 2, "Release time.");
         setupK (C.drive, ParamID::sp (b, "Drive"), "DRIVE", 1, "Saturation drive (same control as on the SAT page).");
@@ -1901,7 +1902,7 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
         C.satOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "On"), C.satOn);
 
         C.dir.setTooltip ("Direction: DOWN = classic compression above the threshold, UP = upward compression "
-                          "(quiet parts are lifted, max +18 dB, floor -60 dB), DUAL = both.");
+                          "(quiet parts are lifted, max +18 dB, floor -60 dB), DUAL = both at once (RATIO = down, UP RATIO = up).");
         C.dir.onClick = [this, b]
         {
             const int cur = juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, "DynDir"))->load());
@@ -1975,6 +1976,7 @@ void MatrixPanel::refreshStates()
         if (st[(size_t) (13 + b * 2)] == 1) dim (C.att.s, false);   // auto attack: the time is set by the material
         // auto release keeps the release slider active: it sets the centre of the program dependent range
         dim (C.dir, dynOn); dim (C.model, dynOn);
+        dim (C.upRatio.s, dynOn && dir == 2); dim (C.upRatio.l, dynOn && dir == 2);
         C.dir.setButtonText (dir == 1 ? "UP" : dir == 2 ? "DUAL" : "DOWN");
         dim (C.drive.s, satOn); dim (C.drive.l, satOn);
         showHarm (C.harm, harm);
@@ -2065,7 +2067,7 @@ void MatrixPanel::resized()
             s.removeFromTop (4);
             C.meter = s.removeFromTop (12);   // gain-change bar + value
             s.removeFromTop (4);
-            auto sl = s.removeFromBottom (juce::jmin (s.getHeight() / 2, 96));
+            auto sl = s.removeFromBottom (juce::jmin (s.getHeight() / 2, 4 * 22));
             auto knobs = s;
             const int kw = knobs.getWidth() / 3;
             for (auto* k : { &C.ratio, &C.trAtk, &C.trSus })
@@ -2073,14 +2075,16 @@ void MatrixPanel::resized()
                 auto cell = knobs.removeFromLeft (kw);
                 k->l.setBounds (cell.removeFromTop (13)); k->s.setBounds (cell);
             }
-            const int rh = sl.getHeight() / 3;
-            for (auto* k : { &C.thr, &C.att, &C.rel })
+            // one line per slider: label | AUTO | slider + value
+            const int rh = sl.getHeight() / 4;
+            for (auto* k : { &C.thr, &C.upRatio, &C.att, &C.rel })
             {
                 auto row = sl.removeFromTop (rh);
-                auto lab = row.removeFromTop (13);
-                if (k == &C.att) C.autoAtt.setBounds (lab.removeFromRight (40).withTrimmedBottom (-2));
-                if (k == &C.rel) C.autoRel.setBounds (lab.removeFromRight (40).withTrimmedBottom (-2));
-                k->l.setBounds (lab); k->s.setBounds (row);
+                k->l.setBounds (row.removeFromLeft (58));
+                auto autoCell = row.removeFromLeft (36);
+                if (k == &C.att) C.autoAtt.setBounds (autoCell.withSizeKeepingCentre (34, 16));
+                if (k == &C.rel) C.autoRel.setBounds (autoCell.withSizeKeepingCentre (34, 16));
+                k->s.setBounds (row);
             }
         }
         {   // harmonics + saturation
