@@ -1,7 +1,7 @@
 ---
 title: "Clarity-XL User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.5.8"
+version: "1.5.9"
 ---
 
 # 1. Overview
@@ -60,11 +60,11 @@ manual.
 
 ```
 Input -> Volume In -> CLEAN (spectral) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPER (3 bands + OUT CLIP)
-      -> DC removal -> STEREO / M-S EQ -> Auto Gain -> Volume Out -> OUT CLIP ceiling guard -> Output
+      -> DC removal -> STEREO / M-S EQ -> Auto Gain -> Volume Out -> OUT CLIP true-peak guard -> Output
 ```
 
-- Latency is **constant** in every setting (about 156 ms at 48 kHz); your DAW compensates it automatically.
-- **LIVE** mode (header) drops it to about 15 ms for recording and playing live (see section 12).
+- Latency is **constant** in every setting (about 157 ms at 48 kHz); your DAW compensates it automatically.
+- **LIVE** mode (header) drops it to about 16 ms for recording and playing live (see section 12).
 - **Bypass** is latency-compensated and bit-exact.
 
 # 5. The window
@@ -186,9 +186,12 @@ The detailed view of the same three band shapers plus the output clipper:
 - **OUT CLIP** - a clipper on the *sum* of the three bands (Soft / Hard, **Ceiling**, **Lookahead** 0-5 ms).
   **USE** applies the look-ahead suggested from the measured peak rise time. The band clippers limit each band;
   the sum of the bands can still exceed 0 dBFS - OUT CLIP catches that.
-- **The ceiling is final (since 1.5.8):** Stereo, Auto Gain and Volume Out come after the shaper and could raise the
-  level again (measured: up to 5.8 dB above the ceiling). A guard at the very end enforces the same ceiling again -
-  no extra latency, and it only acts on what exceeds the ceiling (Soft: gentle knee in the top 1 dB).
+- **The ceiling is final and a true-peak ceiling (since 1.5.9):** Stereo, Auto Gain and Volume Out come after the
+  shaper and could raise the level again (measured: up to 5.8 dB above the ceiling). A **true-peak guard** at the very
+  end keeps the output at the ceiling: it measures the peaks *between* the samples (4x interpolation as in
+  ITU-R BS.1770) and turns the level down smoothly 1 ms ahead of each peak instead of cutting it. Measured with a
+  5 kHz tone pushed 6 dB over the ceiling: distortion and aliasing -56 dB (a hard cut: -24 dB), true peak -6.04 dBTP
+  for a -6 dB ceiling. Below the ceiling nothing changes. It adds about 1.2 ms of (constant) latency.
 - All shaping runs oversampled with anti-derivative anti-aliasing, so even hard clipping stays clean.
 
 # 10. ANALYZER tab
@@ -223,8 +226,8 @@ The detailed view of the same three band shapers plus the output clipper:
 
 # 12. Latency, LIVE and oversampling
 
-- **Normal mode:** about 156 ms at 48 kHz, constant; best quality (linear-phase filters, long analysis).
-- **LIVE:** about 15 ms; CLEAN uses a short analysis, filters become minimum phase. Use it while recording or
+- **Normal mode:** about 157 ms at 48 kHz, constant; best quality (linear-phase filters, long analysis).
+- **LIVE:** about 16 ms; CLEAN uses a short analysis, filters become minimum phase. Use it while recording or
   playing, switch it off for mixing and rendering.
 - **OS LIVE / OS RENDER:** oversampling for the saturation and resynthesis - **Off**, **Mid** (up to about 44 kHz
   bandwidth: 2x at 44.1/48 kHz, off from 88.2 kHz) and **HQ** (about 88 kHz: 4x at 48 kHz, 2x at 96 kHz).

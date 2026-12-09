@@ -6,6 +6,7 @@
 #include "Analyzer.h"
 #include "StereoTools.h"
 #include "Loudness.h"
+#include "TruePeakGuard.h"
 #include "TransientStage.h"
 
 namespace ParamID
@@ -164,7 +165,6 @@ public:
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
     float takeShaperDynDb (int band) noexcept { return chain.takeShaperDynDb (band); }
     // 1.5: oversampling lane for a target Nyquist (0 = manual lane), clamped to 1x..8x
-    static void finalCeiling (juce::AudioBuffer<float>&, int nch, int n, int mode, float ceilDb) noexcept;   // 1.5.8 OUT CLIP guard at the end
     static int laneForTarget (int target, double sampleRate) noexcept;
     static void migrateState (juce::ValueTree& tree);
     bool isRenderingOffline() const noexcept { return renderingNow.load(); }
@@ -190,6 +190,7 @@ private:
     // highs/transients, finer bass resolution). Latency is constant (the 4096 engine) in both modes.
     clarity::SpectralEngine engine, engineLow, engineHigh;
     clarity::DelayLine padStd, padHigh, dryDelay, dryTotal;
+    clarity::TruePeakGuard tpGuard;   // 1.5.9: true-peak OUT CLIP ceiling at the very end
     clarity::BandSplitter split2k;            // fixed Multi-resolution split: linear phase, gentle slope
     // auto gain (output level follows the input level) + output DC removal
     double agRef = 0.0, agOut = 0.0; long long agCount = 0; float agGain = 1.0f; std::atomic<float> agShownDb { 0.0f };
