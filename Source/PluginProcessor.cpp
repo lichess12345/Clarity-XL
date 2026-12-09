@@ -89,9 +89,9 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
                  StringArray { "Standard", "Multi" }, 0));
 
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osLive, 1 }, "Oversampling Live",
-                 StringArray { "Off", "2x", "4x", "8x", "Auto 22k", "Auto 48k", "Auto 96k" }, 1));
+                 StringArray { "Off", "Mid", "HQ" }, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::osRender, 1 }, "Oversampling Render",
-                 StringArray { "Off", "2x", "4x", "8x", "Auto 22k", "Auto 48k", "Auto 96k" }, 3));
+                 StringArray { "Off", "Mid", "HQ" }, 2));
 
     // global band-filter character (Motion + Shaper)
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xMode, 1 }, "Band Filter",
@@ -428,9 +428,11 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const auto sp = currentShaper();
     const bool offline = isNonRealtime();
     renderingNow.store (offline);
-    // 0..3 fixed 1x..8x, 4..6 "Auto": the factor that reaches a 22 / 48 / 96 kHz Nyquist at this sample rate
+    // Off / Mid / HQ (1.5): the factor follows the sample rate so the internal Nyquist reaches ~48 kHz (Mid)
+    // or ~96 kHz (HQ): Mid = 2x at 44.1/48k, 1x from 88.2k; HQ = 4x at 44.1/48k, 2x at 88.2/96k, 1x at 176.4/192k.
+    // (1.4 states: 2x -> Mid, 4x / 8x -> HQ, the stored index is clamped)
     const int osSel = juce::roundToInt (apvts.getRawParameterValue (offline ? ParamID::osRender : ParamID::osLive)->load());
-    const int lane = osSel >= 4 ? laneForTarget (osSel - 3, getSampleRate()) : osSel;
+    const int lane = osSel <= 0 ? 0 : laneForTarget (osSel + 1, getSampleRate());
     // Resynthesis + Motion + Shaper (constant latency for every setting)
     chain.process (buffer, nch, lane, currentEnhance(), on (ParamID::enhanceOn), mp, sp, wet);
 

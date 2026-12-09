@@ -237,7 +237,7 @@ private:
     std::array<int, 8> last {};
 };
 
-// DE-CLICK page of the SHAPER hub (AI syllable snaps). 1.5: the transient shaper moved into the MATRIX (per band).
+// DE-CLICK strip in the CLEAN tab (AI syllable snaps). 1.5: the transient shaper moved into the MATRIX (per band).
 class TransientPanel : public juce::Component, private juce::Timer
 {
 public:
@@ -298,7 +298,7 @@ private:
     std::array<int, 16> last {};
 };
 
-// 1.5: SHAPER hub - sub-tabs MATRIX / SAT / DE-CLICK + TRANSIENT (processing order is unchanged)
+// 1.5: SHAPER hub - sub-tabs MATRIX / SAT (processing order is unchanged)
 class ShaperHub : public juce::Component
 {
 public:
@@ -311,8 +311,7 @@ public:
 private:
     MatrixPanel matrix;
     ShaperPanel sat;
-    TransientPanel trans;
-    juce::TextButton subMatrix { "MATRIX" }, subSat { "SAT / CLIP" }, subTrans { "DE-CLICK" };
+    juce::TextButton subMatrix { "MATRIX" }, subSat { "SAT / CLIP" };
 };
 
 class ClarityMainView : public juce::Component, private juce::Timer
@@ -347,6 +346,7 @@ private:
     ReductionGraph graph;
     MotionPanel motionPanel;
     ShaperHub shaperHub;
+    TransientPanel declick;   // CLEAN tab, below the reduction graph
     AnalyzerView analyzer;
     MeterStrip meters;
     juce::TextButton tabClean { "CLEAN" }, tabMotion { "MOTION" }, tabShaper { "SHAPER" }, tabAnalyzer { "ANALYZER" };

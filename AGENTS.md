@@ -8,4 +8,6 @@
 - **Linear-phase EQ curves:** build a magnitude lambda and call `BandSplitter::designFromMagnitude`; analog prototypes can be evaluated directly (no bilinear cramping, works above Nyquist corners such as a 40 kHz air band).
 - Windows path assumptions live only in `Build-Windows.bat`.
 - **SIMD:** hot loops go through `SimdMath.h` (SSE2 baseline, AVX2/FMA at runtime, NEON on ARM). No inline assembler (64-bit MSVC has none).
+- **State migration:** when a parameter replaces an older one, keep the old ID in the layout (rename it "(legacy)") and convert in `ClarityAudioProcessor::migrateState` (runs for host state and user presets); test it in `--proctest`.
+- **Shaper hub:** a band that is hub-neutral (`ShapeBand::hubNeutral()`) must take the old `shapeBand` path so old projects stay bit-exact. `Source/mmc/` is shared with mmCompressor - fix bugs in both repos.
 - **Keep work safe:** push work in progress to a `*-wip` branch after every step; release by merging to `main` with `[release vX.Y.Z]` in the commit message.
