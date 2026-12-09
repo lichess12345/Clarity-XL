@@ -181,12 +181,21 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
         add (ParamID::sp (b, "DynRel"),   bn + " Release", { 5.0f, 1000.0f, 0.1f, 0.35f }, 120.0f, ms);
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::sp (b, "Harm"), 1 }, bn + " Harmonics",
                      StringArray { "Odd", "Even", "Both" }, 0));
-        add (ParamID::sp (b, "TrAtk"), bn + " Transient Attack",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
-        add (ParamID::sp (b, "TrSus"), bn + " Transient Sustain", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
-        add (ParamID::sp (b, "MS"), bn + " Mid/Side", { -1.0f, 1.0f, 0.01f }, 0.0f,
-             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("L/R") : String (i) + (v > 0 ? " % M" : " % S"); });
-        add (ParamID::sp (b, "TS"), bn + " Trans/Sus", { -1.0f, 1.0f, 0.01f }, 0.0f,
-             [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("Full") : String (i) + (v > 0 ? " % T" : " % S"); });
+        add (ParamID::sp (b, "TrAtk"), bn + " Punch",  { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+        add (ParamID::sp (b, "TrSus"), bn + " Tail", { -1.0f, 1.0f, 0.01f }, 0.0f, signedPct);
+        // 1.5.5: plain-language value texts (was "L/R", "100 % M", "Full", "40 % T")
+        auto focusText = [] (const char* both, const char* pos, const char* neg)
+        {
+            return [=] (float v, int) -> String
+            {
+                const int i = juce::roundToInt (std::abs (v) * 100.0f);
+                if (i == 0)   return both;
+                if (i == 100) return String (v > 0 ? pos : neg) + " only";
+                return String (v > 0 ? pos : neg) + " " + String (i) + " %";
+            };
+        };
+        add (ParamID::sp (b, "MS"), bn + " Stereo Focus", { -1.0f, 1.0f, 0.01f }, 0.0f, focusText ("Mid+Side", "Mid", "Side"));
+        add (ParamID::sp (b, "TS"), bn + " Hits/Tails Focus", { -1.0f, 1.0f, 0.01f }, 0.0f, focusText ("Hits+Tails", "Hits", "Tails"));
     }
     // appended (1.5.1): auto attack / auto release of the band dynamics
     for (int b = 0; b < 3; ++b)

@@ -261,7 +261,7 @@ private:
 };
 
 // 1.5: MATRIX view of the SHAPER hub - one column per band (after Panomatrix):
-// MID/SIDE + TRANS/SUS weighting of the band delta, DYNAMICS (mmCompressor core, down/up/dual),
+// STEREO (mid/side) + HITS/TAILS (transient/sustain) weighting of the band delta, DYNAMICS (mmCompressor core, down/up/dual),
 // HARMONICS odd/even/both + SATURATION drive, band OUTPUT.
 class MatrixPanel : public juce::Component, private juce::Timer
 {
@@ -289,8 +289,9 @@ private:
         juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" }, autoAtt { "AUTO" }, autoRel { "AUTO" };
         std::unique_ptr<BA> dynOnAtt, satOnAtt, autoAttAtt, autoRelAtt;
         juce::ComboBox model; std::unique_ptr<CA> modelAtt;
+        juce::ComboBox curve; std::unique_ptr<CA> curveAtt;   // 1.5.5: saturation curve = per-band clipper (Soft / Hard Clip ...)
         std::array<juce::TextButton, 3> harm { juce::TextButton { "ODD" }, juce::TextButton { "EVEN" }, juce::TextButton { "BOTH" } };
-        juce::Rectangle<int> area, secMatrix, secDyn, secSat, secOut, meter;
+        juce::Rectangle<int> area, secMatrix, secTrans, secDyn, secSat, secOut, meter, harmArea;   // 1.5.5: secTrans = own TRANSIENT DESIGNER box
         float shownDyn = 0.0f;
     };
     std::array<Col, 3> cols;

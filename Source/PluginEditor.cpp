@@ -1037,8 +1037,8 @@ ShaperPanel::ShaperPanel (ClarityAudioProcessor& p) : proc (p), filter (p)
         setupK (B.h2,    ParamID::sp (b, "H2"),    "2nd Harm", true);
         setupK (B.h3,    ParamID::sp (b, "H3"),    "3rd Harm", true);
         setupK (B.out,   ParamID::sp (b, "Out"),   "Output", true);
-        setupK (B.asymAmt, ParamID::sp (b, "AsymAmt"), "", false);
-        B.asymAmt.s.setTooltip ("Asymmetry (bias) of EVEN / BOTH: more = stronger even harmonics");
+        setupK (B.asymAmt, ParamID::sp (b, "AsymAmt"), "EVEN AMT", false);   // 1.5.5: was an unlabelled slider
+        B.asymAmt.s.setTooltip ("EVEN / BOTH only: how strong the even harmonics are (asymmetry of the curve). ODD ignores it.");
         B.h2.s.setTooltip ("2nd harmonic generator (level independent, even / warm)");
         B.h3.s.setTooltip ("3rd harmonic generator (level independent, odd / edge)");
     }
@@ -1107,7 +1107,7 @@ void ShaperPanel::refreshStates()
         dim (B.curve, bo);
         showHarm (B.harm, st[(size_t) b + 4]);
         for (auto& hb : B.harm) dim (hb, bo);
-        dim (B.asymAmt.s, bo && st[(size_t) b + 4] != 0);
+        dim (B.asymAmt.s, bo && st[(size_t) b + 4] != 0); dim (B.asymAmt.l, bo && st[(size_t) b + 4] != 0);
     }
     for (auto& x : xover) { dim (x.s, sectionOn); dim (x.l, sectionOn); }
     dim (filter, sectionOn);
@@ -1202,6 +1202,7 @@ void ShaperPanel::resized()
         B.curveArea = inner.removeFromTop (62).withSizeKeepingCentre (std::min (inner.getWidth(), 150), 62);
         inner.removeFromTop (6);
         auto asymRow = inner.removeFromBottom (24);
+        B.asymAmt.l.setBounds (asymRow.removeFromLeft (64));
         B.asymAmt.s.setBounds (asymRow);
         auto harmRow = inner.removeFromBottom (22);
         const int hw = harmRow.getWidth() / 3;
@@ -1916,19 +1917,21 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
     for (int b = 0; b < 3; ++b)
     {
         auto& C = cols[(size_t) b];
-        setupK (C.ms, ParamID::sp (b, "MS"), "MID/SIDE", 0,
-                "Where the band's processing acts: -100 % = side only, 0 = L/R (both), +100 % = mid only. "
-                "Only the change (processed minus dry) is weighted, the dry band is never touched.");
-        setupK (C.ts, ParamID::sp (b, "TS"), "TR/SUS", 0,
-                "+100 % = only on attacks (transients), -100 % = only on the tails (sustain), 0 = everywhere.");
-        setupK (C.ratio, ParamID::sp (b, "DynRatio"), "RATIO", 1, "Compression ratio (mmCompressor curve, soft knee). In DUAL: the downward ratio.");
+        setupK (C.ms, ParamID::sp (b, "MS"), "STEREO", 0,
+                "Where in the stereo image this band's dynamics / saturation / punch act. "
+                "Mid+Side = everywhere. Turn right = more on the centre (vocals, kick, bass), \"Mid only\" = side untouched. "
+                "Turn left = more on the sides (width, room), \"Side only\" = centre untouched. The unprocessed band itself is never changed.");
+        setupK (C.ts, ParamID::sp (b, "TS"), "HITS/TAILS", 0,
+                "When in time this band's processing acts. Hits+Tails = always. "
+                "Turn right = only on the hits (drum and syllable onsets), turn left = only on the tails between them (sustain, reverb, breaths).");
+        setupK (C.ratio, ParamID::sp (b, "DynRatio"), "RATIO", 2, "Compression ratio (mmCompressor curve, soft knee). In DUAL: the downward ratio.");
         setupK (C.upRatio, ParamID::sp (b, "DynUpRatio"), "UP RATIO", 2, "DUAL only: ratio of the upward part (quiet parts lifted), set separately from the downward RATIO.");
         setupK (C.floor, ParamID::sp (b, "DynFloor"), "UP FLOOR", 2, "UP and DUAL: below this level quiet parts are no longer lifted "
                 "(the lift fades out over 12 dB). Keeps silence, noise and reverb tails down. Lower = lifts quieter parts too.");
         setupK (C.thr, ParamID::sp (b, "DynThr"), "THRESH", 2, "Threshold of the band compressor.");
         setupK (C.att, ParamID::sp (b, "DynAtt"), "ATTACK", 2, "Attack time.");
         setupK (C.rel, ParamID::sp (b, "DynRel"), "RELEASE", 2, "Release time.");
-        setupK (C.drive, ParamID::sp (b, "Drive"), "DRIVE", 1, "Saturation drive (same control as on the SAT page).");
+        setupK (C.drive, ParamID::sp (b, "Drive"), "DRIVE", 2, "Saturation drive (same control as on the SAT page).");
         setupK (C.out, ParamID::sp (b, "Out"), "OUTPUT", 2, "Band output level.");
 
         for (auto* t : { &C.dynOn, &C.satOn })
@@ -1948,9 +1951,14 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
         C.autoAttAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynAutoAtt"), C.autoAtt);
         C.autoRelAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynAutoRel"), C.autoRel);
         C.satOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "On"), C.satOn);
+        C.curve.addItemList ({ "Linear", "Soft Clip", "Hard Clip", "Tanh", "Sine Fold", "Tri Fold" }, 1);
+        C.curve.setTooltip ("Curve of this band's saturation - with Soft Clip / Hard Clip this is the 3-band clipper "
+                            "(ceiling on the SAT / CLIP page). Same control as there.");
+        addAndMakeVisible (C.curve);
+        C.curveAtt = std::make_unique<CA> (proc.apvts, ParamID::sp (b, "Curve"), C.curve);
 
         C.dir.setTooltip ("Direction: DOWN = classic compression above the threshold, UP = upward compression "
-                          "(quiet parts are lifted, max +18 dB, floor -60 dB), DUAL = both at once (RATIO = down, UP RATIO = up).");
+                          "(quiet parts are lifted, max +18 dB, below UP FLOOR nothing is lifted), DUAL = both at once (RATIO = down, UP RATIO = up).");
         C.dir.onClick = [this, b]
         {
             const int cur = juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, "DynDir"))->load());
@@ -1966,9 +1974,9 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
         C.modelAtt = std::make_unique<CA> (proc.apvts, ParamID::sp (b, "DynModel"), C.model);
 
         setupHarmButtons (*this, proc.apvts, C.harm, b);
-        setupK (C.trAtk, ParamID::sp (b, "TrAtk"), "TR ATTACK", 0, "Transient shaper of this band: onsets louder (+) or softer (-). "
-                "Brings back drum and piano hits that AI generation smeared. Also follows MID/SIDE.");
-        setupK (C.trSus, ParamID::sp (b, "TrSus"), "TR SUSTAIN", 0, "Transient shaper of this band: tails / room louder (+) or shorter and drier (-).");
+        setupK (C.trAtk, ParamID::sp (b, "TrAtk"), "PUNCH", 2, "Hits of this band louder (+) or softer (-) - a transient shaper. "
+                "Brings back drum and piano hits that AI generation smeared. Follows STEREO.");
+        setupK (C.trSus, ParamID::sp (b, "TrSus"), "TAIL", 2, "What rings on after each hit: louder / more room (+) or shorter and drier (-) - a transient shaper. Follows STEREO.");
     }
     last.fill (-1);
 }
@@ -2027,7 +2035,7 @@ void MatrixPanel::refreshStates()
         dim (C.upRatio.s, dynOn && dir == 2); dim (C.upRatio.l, dynOn && dir == 2);
         dim (C.floor.s, dynOn && dir != 0); dim (C.floor.l, dynOn && dir != 0);
         C.dir.setButtonText (dir == 1 ? "UP" : dir == 2 ? "DUAL" : "DOWN");
-        dim (C.drive.s, satOn); dim (C.drive.l, satOn);
+        dim (C.drive.s, satOn); dim (C.drive.l, satOn); dim (C.curve, satOn);
         showHarm (C.harm, harm);
         for (auto& hb : C.harm) dim (hb, satOn);
         for (auto* k : { &C.trAtk, &C.trSus }) { dim (k->s, sectionOn); dim (k->l, sectionOn); }
@@ -2059,7 +2067,7 @@ void MatrixPanel::paint (juce::Graphics& g)
         g.drawText (names[b], c.withHeight (22).translated (4, 4), juce::Justification::centredLeft);
         g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (10.5f)));
         g.drawText (ranges[b], c.withHeight (22).translated (0, 4).withTrimmedRight (4), juce::Justification::centredRight);
-        for (auto r : { C.secMatrix, C.secDyn, C.secSat, C.secOut })
+        for (auto r : { C.secMatrix, C.secTrans, C.secDyn, C.secSat, C.secOut })
         {
             g.setColour (bg.withAlpha (on ? 0.4f : 0.2f)); g.fillRoundedRectangle (r.toFloat(), 6.0f);
             g.setColour (panelLine); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
@@ -2067,9 +2075,15 @@ void MatrixPanel::paint (juce::Graphics& g)
         // line linking the two matrix knobs (as in Panomatrix)
         g.setColour (textDim.withAlpha (0.5f));
         g.drawHorizontalLine (C.ms.s.getBounds().getCentreY() - 8, (float) C.ms.s.getRight() - 6.0f, (float) C.ts.s.getX() + 6.0f);
-        g.drawVerticalLine (C.trAtk.s.getX() - 1, (float) C.trAtk.l.getY(), (float) C.trAtk.s.getBottom() - 14.0f);
         g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
-        g.drawText ("HARMONICS", C.harm[0].getBounds().translated (0, -16).withHeight (14), juce::Justification::centred);
+        {   // 1.5.5: the 3-band transient designer gets its own titled box (works with DYNAMICS on or off)
+            const bool tOn = sectionOn && (std::abs (proc.apvts.getRawParameterValue (ParamID::sp (b, "TrAtk"))->load()) > 0.001f
+                                        || std::abs (proc.apvts.getRawParameterValue (ParamID::sp (b, "TrSus"))->load()) > 0.001f);
+            g.setColour (tOn ? accent : textDim);
+            g.drawText ("TRANSIENT DESIGNER", C.secTrans.reduced (8, 0).withTrimmedTop (5).withHeight (14), juce::Justification::centredLeft);
+        }
+        g.setColour (textDim);
+        g.drawText ("HARM", C.harmArea.withTrimmedLeft (4), juce::Justification::centredLeft);
         // dynamics gain meter (cut red, boost teal), value on the right
         auto mm = C.meter.toFloat();
         auto txt = mm.removeFromRight (52.0f);
@@ -2096,18 +2110,29 @@ void MatrixPanel::resized()
         C.area = r.removeFromLeft (cw); r.removeFromLeft (8);
         auto c = C.area.withTrimmedTop (28);
         const int H = c.getHeight();
-        C.secMatrix = c.removeFromTop (juce::jmax (86, H * 19 / 100)); c.removeFromTop (6);
-        C.secOut = c.removeFromBottom (40); c.removeFromBottom (6);
-        C.secSat = c.removeFromBottom (juce::jmax (108, H * 24 / 100)); c.removeFromBottom (6);
+        C.secMatrix = c.removeFromTop (juce::jmax (78, H * 15 / 100)); c.removeFromTop (5);
+        C.secTrans  = c.removeFromTop (66); c.removeFromTop (5);
+        C.secOut = c.removeFromBottom (36); c.removeFromBottom (5);
+        C.secSat = c.removeFromBottom (90); c.removeFromBottom (5);
         C.secDyn = c;
 
-        {   // matrix: where the band's processing acts
+        {   // where the band's processing acts: STEREO (mid / side) and HITS/TAILS (onsets / what rings on)
             auto s = C.secMatrix.reduced (6, 4);
             auto lft = s.removeFromLeft (s.getWidth() / 2), rgt = s;
             C.ms.l.setBounds (lft.removeFromTop (13)); C.ms.s.setBounds (lft);
             C.ts.l.setBounds (rgt.removeFromTop (13)); C.ts.s.setBounds (rgt);
         }
-        {   // dynamics: header (power, model, direction), ratio + transient attack / sustain knobs, three sliders
+        {   // transient designer: PUNCH / TAIL (title painted at the top)
+            auto s = C.secTrans.reduced (6, 4).withTrimmedTop (18);
+            const int rh = s.getHeight() / 2;
+            for (auto* k : { &C.trAtk, &C.trSus })
+            {
+                auto row = s.removeFromTop (rh);
+                k->l.setBounds (row.removeFromLeft (58));
+                k->s.setBounds (row);
+            }
+        }
+        {   // dynamics: header (power, model, direction), gain meter, six slider rows
             auto s = C.secDyn.reduced (6, 6);
             auto hdr = s.removeFromTop (22);
             C.dynOn.setBounds (hdr.removeFromLeft (80));
@@ -2115,18 +2140,11 @@ void MatrixPanel::resized()
             hdr.removeFromLeft (4); hdr.removeFromRight (4); C.model.setBounds (hdr);
             s.removeFromTop (4);
             C.meter = s.removeFromTop (12);   // gain-change bar + value
-            s.removeFromTop (4);
-            auto sl = s.removeFromBottom (juce::jmin (s.getHeight() * 11 / 20, 5 * 21));
-            auto knobs = s;
-            const int kw = knobs.getWidth() / 3;
-            for (auto* k : { &C.ratio, &C.trAtk, &C.trSus })
-            {
-                auto cell = knobs.removeFromLeft (kw);
-                k->l.setBounds (cell.removeFromTop (13)); k->s.setBounds (cell);
-            }
+            s.removeFromTop (2);
+            auto sl = s;
             // one line per slider: label | AUTO | slider + value
-            const int rh = sl.getHeight() / 5;
-            for (auto* k : { &C.thr, &C.upRatio, &C.floor, &C.att, &C.rel })
+            const int rh = sl.getHeight() / 6;
+            for (auto* k : { &C.ratio, &C.thr, &C.upRatio, &C.floor, &C.att, &C.rel })
             {
                 auto row = sl.removeFromTop (rh);
                 k->l.setBounds (row.removeFromLeft (58));
@@ -2136,15 +2154,21 @@ void MatrixPanel::resized()
                 k->s.setBounds (row);
             }
         }
-        {   // harmonics + saturation
+        {   // saturation (1.5.5): [SATURATION] [curve = clipper]  /  HARM ODD EVEN BOTH  /  DRIVE bar
             auto s = C.secSat.reduced (6, 6);
-            auto lft = s.removeFromLeft (s.getWidth() * 44 / 100);
-            lft.removeFromTop (16);
-            const int bh = juce::jmin (22, (lft.getHeight() - 8) / 3);
-            for (auto& h : C.harm) { h.setBounds (lft.removeFromTop (bh).reduced (2, 0)); lft.removeFromTop (3); }
-            C.satOn.setBounds (s.removeFromTop (22).reduced (2, 0));
-            C.drive.l.setBounds (0, 0, 0, 0); C.drive.l.setVisible (false);
-            C.drive.s.setBounds (s);
+            const int rh = juce::jmin (24, (s.getHeight() - 8) / 3);
+            auto r1 = s.removeFromTop (rh);
+            C.satOn.setBounds (r1.removeFromLeft (r1.getWidth() / 2).reduced (2, 1));
+            C.curve.setBounds (r1.reduced (2, 1));
+            s.removeFromTop (4);
+            auto r2 = s.removeFromTop (rh);
+            C.harmArea = r2.removeFromLeft (44);
+            const int hw = r2.getWidth() / 3;
+            for (auto& h : C.harm) h.setBounds (r2.removeFromLeft (hw).reduced (2, 1));
+            s.removeFromTop (4);
+            auto r3 = s.removeFromTop (rh);
+            C.drive.l.setBounds (r3.removeFromLeft (44).withTrimmedLeft (4));
+            C.drive.s.setBounds (r3);
         }
         {   // output
             auto s = C.secOut.reduced (8, 2);
