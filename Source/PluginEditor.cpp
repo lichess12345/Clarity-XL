@@ -425,9 +425,9 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     setupKnob (eAir, ParamID::air, "Air Regen");
     setupKnob (eAirBand, ParamID::airBand, "Air Band");
     setupKnob (eAirBandHz, ParamID::airBandHz, "Air Freq");
-    eAirBand.slider.setTooltip ("Maag-style air band: broad, boost-only high shelf (0..+15 dB), linear phase. "
+    eAirBand.slider.setTooltip ("Air band: broad, boost-only high shelf (0..+15 dB), linear phase. "
                                 "Even the 40 kHz setting lifts the audible top end through its wide transition.");
-    eAirBandHz.slider.setTooltip ("Air corner: 2.5 / 5 / 10 / 15 / 20 / 40 kHz (like Maag EQ4 / Luftikus). Clearly audible: 10-20 kHz. "
+    eAirBandHz.slider.setTooltip ("Air corner: 2.5 / 5 / 10 / 15 / 20 / 40 kHz. Clearly audible: 10-20 kHz. "
                                   "40 kHz is very subtle (most of the boost is above hearing). Air Regen starts here too.");
     eSub.slider.setTooltip ("Sub: adds a new bass note one octave below your bass (up to SUB NOTE). "
                             "Fills thin bass on big speakers. Start around 20-40 %.");
@@ -2076,11 +2076,11 @@ void MatrixPanel::paint (juce::Graphics& g)
         g.setColour (textDim.withAlpha (0.5f));
         g.drawHorizontalLine (C.ms.s.getBounds().getCentreY() - 8, (float) C.ms.s.getRight() - 6.0f, (float) C.ts.s.getX() + 6.0f);
         g.setColour (textDim); g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
-        {   // 1.5.5: the 3-band transient designer gets its own titled box (works with DYNAMICS on or off)
+        {   // 1.5.5: the 3-band transient shaper gets its own titled box (works with DYNAMICS on or off)
             const bool tOn = sectionOn && (std::abs (proc.apvts.getRawParameterValue (ParamID::sp (b, "TrAtk"))->load()) > 0.001f
                                         || std::abs (proc.apvts.getRawParameterValue (ParamID::sp (b, "TrSus"))->load()) > 0.001f);
             g.setColour (tOn ? accent : textDim);
-            g.drawText ("TRANSIENT DESIGNER", C.secTrans.reduced (8, 0).withTrimmedTop (5).withHeight (14), juce::Justification::centredLeft);
+            g.drawText ("TRANSIENT SHAPER", C.secTrans.reduced (8, 0).withTrimmedTop (5).withHeight (14), juce::Justification::centredLeft);
         }
         g.setColour (textDim);
         g.drawText ("HARM", C.harmArea.withTrimmedLeft (4), juce::Justification::centredLeft);
@@ -2122,7 +2122,7 @@ void MatrixPanel::resized()
             C.ms.l.setBounds (lft.removeFromTop (13)); C.ms.s.setBounds (lft);
             C.ts.l.setBounds (rgt.removeFromTop (13)); C.ts.s.setBounds (rgt);
         }
-        {   // transient designer: PUNCH / TAIL (title painted at the top)
+        {   // transient shaper: PUNCH / TAIL (title painted at the top)
             auto s = C.secTrans.reduced (6, 4).withTrimmedTop (18);
             const int rh = s.getHeight() / 2;
             for (auto* k : { &C.trAtk, &C.trSus })
