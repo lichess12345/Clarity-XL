@@ -188,6 +188,13 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
         add (ParamID::sp (b, "TS"), bn + " Trans/Sus", { -1.0f, 1.0f, 0.01f }, 0.0f,
              [] (float v, int) { const int i = juce::roundToInt (std::abs (v) * 100.0f); return i == 0 ? String ("Full") : String (i) + (v > 0 ? " % T" : " % S"); });
     }
+    // appended (1.5.1): auto attack / auto release of the band dynamics
+    for (int b = 0; b < 3; ++b)
+    {
+        const String bn = sName[b];
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynAutoAtt"), 1 }, bn + " Auto Attack", false));
+        p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::sp (b, "DynAutoRel"), 1 }, bn + " Auto Release", false));
+    }
     return { p.begin(), p.end() };
 }
 
@@ -336,6 +343,7 @@ clarity::ShaperParams ClarityAudioProcessor::currentShaper() const
         sb.dynModel = juce::roundToInt (v (ParamID::sp (b, "DynModel")));
         sb.dynThrDb = v (ParamID::sp (b, "DynThr")); sb.dynRatio = v (ParamID::sp (b, "DynRatio"));
         sb.dynAttMs = v (ParamID::sp (b, "DynAtt")); sb.dynRelMs = v (ParamID::sp (b, "DynRel"));
+        sb.dynAutoAtt = v (ParamID::sp (b, "DynAutoAtt")) > 0.5f; sb.dynAutoRel = v (ParamID::sp (b, "DynAutoRel")) > 0.5f;
         sb.harm = juce::roundToInt (v (ParamID::sp (b, "Harm")));
         sb.asym = sb.harm != 0;
         sb.trAttack = v (ParamID::sp (b, "TrAtk")); sb.trSustain = v (ParamID::sp (b, "TrSus"));

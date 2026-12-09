@@ -19,7 +19,9 @@ public:
     void reset() noexcept;
 
     // Per block: set model and times (computes the coefficients)
-    void configure (CompressorType type, float attackMs, float releaseMs) noexcept;
+    // autoRelease (Clarity-XL 1.5.1): dual-envelope auto release, see Detector.cpp
+    // fastReleaseMs > 0 sets the fast stage of the auto release (e.g. from a crest-factor law), else release x 0.25
+    void configure (CompressorType type, float attackMs, float releaseMs, bool autoRelease = false, float fastReleaseMs = 0.0f) noexcept;
 
     // One detector sample (already filtered by emphasis/EQ) -> envelope in dB
     float process (float detectorSample, float peakRmsBlend) noexcept;
@@ -43,6 +45,9 @@ private:
     float env = kMinDb;
     float sustain = 0.0f;
     float optoStage = kMinDb, optoFast = kMinDb, optoSlow = kMinDb;
+    // auto release (dual envelope)
+    bool autoRel = false;
+    float dualSlow = kMinDb, dualFastRelCoeff = 0.0f, dualSlowAttCoeff = 0.0f, dualSlowRelCoeff = 0.0f;
 };
 
 // Channel link 0..1 (0 = independent, 1 = fully linked); mixed linearly in dB (7)

@@ -210,6 +210,26 @@ int main() {
         std::printf("hub transient per band: mid attack +100 %% -> mid drum onset %+.1f dB, low drum body %+.2f dB %s\n", dMid, dLow, ok?"OK":"FAIL");
         fails += ok?0:1;
     }
+    {   // 1.5.1 auto release: after a short loud burst the quiet part recovers faster; auto attack catches sharp onsets
+        std::vector<float> X ((size_t) sr * 2, 0.0f);
+        for (double t0 = 0.25; t0 < 1.8; t0 += 0.4) { const size_t a=(size_t)(t0*sr);
+            for (size_t i=0;i<(size_t)(0.35*sr) && a+i<X.size();++i) X[a+i]=(float)((i < (size_t)(0.005*sr) ? 0.8 : 0.01)*std::sin(2*M_PI*1000*i/sr)); }
+        int lat = 0; { ShaperStage t; t.prepare (sr, 512, 2, 2048, 256, false); lat = t.getLatency(); }
+        auto win = [&] (const std::vector<float>& v, double from, double to) { double e=0; size_t c=0;
+            for (double t0 = 0.65; t0 < 1.8; t0 += 0.4) for (size_t i=(size_t)((t0+from)*sr)+(size_t)lat; i<(size_t)((t0+to)*sr)+(size_t)lat && i<v.size(); ++i) { e+=(double)v[i]*v[i]; ++c; }
+            return 10*std::log10(e/std::max<size_t>(c,1)+1e-30); };
+        ShaperParams fixed; fixed.band[1].dynOn = true; fixed.band[1].dynThrDb = -30; fixed.band[1].dynRatio = 8; fixed.band[1].dynAttMs = 30; fixed.band[1].dynRelMs = 200;
+        ShaperParams fastA = fixed; fastA.band[1].dynAttMs = 1;      // release comparison: both catch the burst
+        ShaperParams autoR = fastA; autoR.band[1].dynAutoRel = true;
+        ShaperParams autoA = fixed; autoA.band[1].dynAutoAtt = true;
+        const auto ref = runHub (X, X, ShaperParams{}, 0).first, oF = runHub (X, X, fixed, 0).first, oFa = runHub (X, X, fastA, 0).first;
+        const auto oR = runHub (X, X, autoR, 0).first, oA = runHub (X, X, autoA, 0).first;
+        const double recF = win (oFa,0.02,0.08) - win (ref,0.02,0.08), recR = win (oR,0.02,0.08) - win (ref,0.02,0.08);
+        const double onF = win (oF,0,0.004) - win (ref,0,0.004), onA = win (oA,0,0.004) - win (ref,0,0.004);
+        const bool ok = recR > recF + 2.0 && onA < onF - 1.5;
+        std::printf("dynamics auto release: quiet part after a burst %.1f dB (fixed 200 ms) -> %.1f dB (auto); auto attack onset %.1f dB (fixed 30 ms) -> %.1f dB (auto) %s\n",
+                    recF, recR, onF, onA, ok?"OK":"FAIL"); fails += ok?0:1;
+    }
     {   // matrix: mid only leaves the side signal untouched and vice versa
         auto L = sine (1000, 0.4), R = sine (1000, 0.25, 0.9);
         auto ref = runHub (L, R, ShaperParams{}, 0);

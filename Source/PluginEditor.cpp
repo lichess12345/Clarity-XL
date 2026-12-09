@@ -1890,6 +1890,14 @@ MatrixPanel::MatrixPanel (ClarityAudioProcessor& p) : proc (p)
         C.dynOn.setTooltip ("Band compressor on/off (compressor core of mmCompressor). Runs in front of the saturation.");
         C.satOn.setTooltip ("Band saturation on/off (= ON on the SAT page).");
         C.dynOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynOn"), C.dynOn);
+        for (auto* t : { &C.autoAtt, &C.autoRel })
+        {
+            t->setClickingTogglesState (true); t->setComponentID ("block"); addAndMakeVisible (*t);
+        }
+        C.autoAtt.setTooltip ("Auto attack (crest factor, Giannoulis / Massberg / Reiss): attack = 160 ms / CF^2 - short on spiky material (catches the peaks), up to 80 ms on dense material (stays open).");
+        C.autoRel.setTooltip ("Auto release, two stages like hardware: a fast stage from the crest factor (2 s / CF^2 - attack) and a slow stage (2.5 x Release, charged only by sustained level). Short peaks recover fast, long loud parts slowly. Opto keeps its own two-stage release.");
+        C.autoAttAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynAutoAtt"), C.autoAtt);
+        C.autoRelAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "DynAutoRel"), C.autoRel);
         C.satOnAtt = std::make_unique<BA> (proc.apvts, ParamID::sp (b, "On"), C.satOn);
 
         C.dir.setTooltip ("Direction: DOWN = classic compression above the threshold, UP = upward compression "
@@ -1945,13 +1953,14 @@ void MatrixPanel::timerCallback()
 
 void MatrixPanel::refreshStates()
 {
-    std::array<int, 16> st {};
+    std::array<int, 20> st {};
     st[0] = sectionOn ? 1 : 0;
     for (int b = 0; b < 3; ++b)
     {
         auto v = [this, b] (const char* w) { return juce::roundToInt (proc.apvts.getRawParameterValue (ParamID::sp (b, w))->load()); };
         st[(size_t) (1 + b * 4)] = v ("DynOn"); st[(size_t) (2 + b * 4)] = v ("On");
         st[(size_t) (3 + b * 4)] = v ("DynDir"); st[(size_t) (4 + b * 4)] = v ("Harm");
+        st[(size_t) (13 + b * 2)] = v ("DynAutoAtt"); st[(size_t) (14 + b * 2)] = v ("DynAutoRel");
     }
     if (st == last) return;
     last = st;
@@ -1962,6 +1971,9 @@ void MatrixPanel::refreshStates()
         const int dir = st[(size_t) (3 + b * 4)], harm = st[(size_t) (4 + b * 4)];
         dim (C.dynOn, sectionOn); dim (C.satOn, sectionOn);
         for (auto* k : { &C.ratio, &C.thr, &C.att, &C.rel }) { dim (k->s, dynOn); dim (k->l, dynOn); }
+        dim (C.autoAtt, dynOn); dim (C.autoRel, dynOn);
+        if (st[(size_t) (13 + b * 2)] == 1) dim (C.att.s, false);   // auto attack: the time is set by the material
+        // auto release keeps the release slider active: it sets the centre of the program dependent range
         dim (C.dir, dynOn); dim (C.model, dynOn);
         C.dir.setButtonText (dir == 1 ? "UP" : dir == 2 ? "DUAL" : "DOWN");
         dim (C.drive.s, satOn); dim (C.drive.l, satOn);
@@ -2065,7 +2077,10 @@ void MatrixPanel::resized()
             for (auto* k : { &C.thr, &C.att, &C.rel })
             {
                 auto row = sl.removeFromTop (rh);
-                k->l.setBounds (row.removeFromTop (13)); k->s.setBounds (row);
+                auto lab = row.removeFromTop (13);
+                if (k == &C.att) C.autoAtt.setBounds (lab.removeFromRight (40).withTrimmedBottom (-2));
+                if (k == &C.rel) C.autoRel.setBounds (lab.removeFromRight (40).withTrimmedBottom (-2));
+                k->l.setBounds (lab); k->s.setBounds (row);
             }
         }
         {   // harmonics + saturation

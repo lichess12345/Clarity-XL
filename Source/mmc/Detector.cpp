@@ -18,9 +18,10 @@ void LevelDetector::reset() noexcept
     env = kMinDb;
     sustain = 0.0f;
     optoStage = optoFast = optoSlow = kMinDb;
+    dualSlow = kMinDb;
 }
 
-void LevelDetector::configure (CompressorType type, float attackMs, float releaseMs) noexcept
+void LevelDetector::configure (CompressorType type, float attackMs, float releaseMs, bool autoRelease, float fastReleaseMs) noexcept
 {
     const auto& p = models::profile (type);
     if (p.ballistics != ballistics)
@@ -29,6 +30,13 @@ void LevelDetector::configure (CompressorType type, float attackMs, float releas
         optoStage = optoFast = optoSlow = env;
         ballistics = p.ballistics;
     }
+    // Auto release (Clarity-XL 1.5.1): classic dual release for every model except Opto (which has its own
+    // two-stage release). A fast envelope (release x 0.25) and a slow one (attack >= 30 ms, release x 2.5) run in
+    // parallel, the higher one wins: short peaks hardly charge the slow one and recover fast, sustained loud
+    // material charges it and releases slowly.
+    const bool dual = autoRelease && p.ballistics != models::Ballistics::OptoTwoStage;
+    if (dual && ! autoRel) dualSlow = env;   // switching on: start from the running envelope
+    autoRel = dual;
 
     attackMs  = std::clamp (sanitize (attackMs, 5.0f), kMinTimeMs, 100.0f);
     releaseMs = std::clamp (sanitize (releaseMs, 80.0f), 1.0f, 2000.0f);
@@ -40,6 +48,9 @@ void LevelDetector::configure (CompressorType type, float attackMs, float releas
     relCoeff = makeCoeff (rel, sampleRate);
     relFastCoeff = makeCoeff (rel * p.programFastScale, sampleRate);
     relSlowCoeff = makeCoeff (rel * p.programSlowScale, sampleRate);
+    dualFastRelCoeff = makeCoeff (fastReleaseMs > 0.0f ? fastReleaseMs : rel * 0.25f, sampleRate);
+    dualSlowAttCoeff = makeCoeff (std::max (att * 10.0f, 30.0f), sampleRate);
+    dualSlowRelCoeff = makeCoeff (rel * 2.5f, sampleRate);
 
     // VCA: linear release, 20 dB per set release time
     linearReleaseDbPerSample = 20.0f / (std::max (rel, 1.0f) * 0.001f * sampleRate);
@@ -64,6 +75,19 @@ float LevelDetector::process (float x, float blend) noexcept
     const float inDb = linToDb (level);
 
     using models::Ballistics;
+    if (autoRel)
+    {
+        const float cf = inDb > env ? attCoeff : dualFastRelCoeff;
+        env = cf * env + (1.0f - cf) * inDb;
+        const float cs = inDb > dualSlow ? dualSlowAttCoeff : dualSlowRelCoeff;
+        dualSlow = cs * dualSlow + (1.0f - cs) * inDb;
+        if (! std::isfinite (dualSlow)) dualSlow = kMinDb;
+        dualSlow = std::clamp (dualSlow, kMinDb, kMaxDb);
+        const float out = std::clamp (std::max (env, dualSlow), kMinDb, kMaxDb);
+        if (! std::isfinite (env)) reset();
+        env = std::clamp (env, kMinDb, kMaxDb);
+        return out;
+    }
     switch (ballistics)
     {
         case Ballistics::Exponential:

@@ -232,6 +232,7 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
         hubDry[(size_t) b].assign ((size_t) numCh, std::vector<float> (laneMax, 0.0f));
         hubMirror[(size_t) b].assign ((size_t) numCh, std::vector<float> (laneMax, 0.0f));
         hub[(size_t) b].inPrev = {}; hub[(size_t) b].maskPrev = 0.0f;
+        hub[(size_t) b].crestPeak = hub[(size_t) b].crestRms = 0.0;
         auto& h = hub[(size_t) b];
         h.mirror = {}; h.dryPrev = {}; h.tc.reset(); h.detRate = 0.0;
         dynMeter[(size_t) b].store (0.0f);
@@ -367,7 +368,30 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
     {
         const auto model = (mmc::CompressorType) std::clamp (b.dynModel, 0, mmc::kNumTypes - 1);
         if (h.detRate != rate) { h.det.prepare (rate); h.detRate = rate; }
-        h.det.configure (model, b.dynAttMs, b.dynRelMs);
+        // Auto attack / auto release (1.5.1). Crest-factor law from the literature (Giannoulis, Massberg & Reiss,
+        // "Parameter Automation in a Dynamic Range Compressor", JAES 2013; same law as CTAGDRC):
+        //   CF^2 = peak^2 / rms^2 (peak and RMS with 200 ms), attack = 2 * 80 ms / CF^2, release = 2 * 1 s / CF^2 - attack.
+        // Transient material (high crest factor) -> short times, dense material -> long times. Averaged per block.
+        float attMs = b.dynAttMs, fastRelMs = 0.0f;
+        if (b.dynAutoAtt || b.dynAutoRel)
+        {
+            const double a1 = std::exp (-1.0 / (rate * 0.2)), b1 = 1.0 - a1;
+            double sumA = 0.0, sumR = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                double e = std::abs ((double) x[0][i]);
+                if (nc > 1) e = std::max (e, std::abs ((double) x[1][i]));
+                const double sq = e * e;
+                h.crestPeak = std::max (sq, a1 * h.crestPeak + b1 * sq);
+                h.crestRms = a1 * h.crestRms + b1 * sq;
+                const double cf2 = h.crestRms > 1e-12 ? std::max (1.0, h.crestPeak / h.crestRms) : 1.0;
+                const double ta = 2.0 * 0.080 / cf2, tr = 2.0 * 1.0 / cf2 - ta;
+                sumA += ta; sumR += tr;
+            }
+            if (b.dynAutoAtt) attMs = (float) std::clamp (1000.0 * sumA / n, 0.1, 80.0);
+            if (b.dynAutoRel) fastRelMs = (float) std::clamp (1000.0 * sumR / n, 20.0, 1000.0);
+        }
+        h.det.configure (model, attMs, b.dynRelMs, b.dynAutoRel, fastRelMs);
         mmc::gain::CurveParams cp;
         cp.thresholdDb = b.dynThrDb;
         cp.ratio = b.dynRatio;

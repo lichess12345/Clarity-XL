@@ -286,8 +286,8 @@ private:
     struct Col
     {
         K ms, ts, trAtk, trSus, ratio, thr, att, rel, drive, out;
-        juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" };
-        std::unique_ptr<BA> dynOnAtt, satOnAtt;
+        juce::TextButton dynOn { "" }, satOn { "" }, dir { "DOWN" }, autoAtt { "AUTO" }, autoRel { "AUTO" };
+        std::unique_ptr<BA> dynOnAtt, satOnAtt, autoAttAtt, autoRelAtt;
         juce::ComboBox model; std::unique_ptr<CA> modelAtt;
         std::array<juce::TextButton, 3> harm { juce::TextButton { "ODD" }, juce::TextButton { "EVEN" }, juce::TextButton { "BOTH" } };
         juce::Rectangle<int> area, secMatrix, secDyn, secSat, secOut, meter;
@@ -295,7 +295,7 @@ private:
     };
     std::array<Col, 3> cols;
     bool sectionOn = true;
-    std::array<int, 16> last {};
+    std::array<int, 20> last {};
 };
 
 // 1.5: SHAPER hub - sub-tabs MATRIX / SAT (processing order is unchanged)

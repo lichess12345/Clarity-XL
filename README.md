@@ -36,6 +36,11 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 **De-Click** (CLEAN tab since 1.5; new in 1.4.0, off by default, constant latency ≈ 8 ms):
 a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. A candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter. Factory preset **AI Snap Fix (De-Click)**.
 
+**What's new in 1.5.1:** **AUTO attack / AUTO release** per band in the MATRIX dynamics (switches next to the sliders).
+- Auto attack follows the crest factor (peak / RMS, 200 ms) as in Giannoulis, Massberg & Reiss, *Parameter Automation in a Dynamic Range Compressor* (JAES 2013): attack = 160 ms / CF^2 (0.1-80 ms) - short on spiky material, long on dense material.
+- Auto release has two stages like classic hardware compressors: a fast stage from the same law (2 s / CF^2 - attack) and a slow stage (2.5 x Release) that only sustained level can charge; the higher one wins. Short peaks recover fast, long loud parts slowly (no pumping). Opto keeps its own two-stage release.
+- Measured: after a 5 ms burst the quiet part is held down -15.2 dB with a fixed 200 ms release, -2.9 dB with auto release; a sharp onset passes at 0.0 dB with a fixed 30 ms attack, -6.1 dB with auto attack.
+
 **What's new in 1.5** (Shaper hub, fewer duplicates):
 - **MATRIX** page in the SHAPER tab (see the table above). All controls neutral = bit-exact 1.4 sound.
 - **Dynamics per band** from mmCompressor (same author, AGPL-3.0, code in `Source/mmc/`).
