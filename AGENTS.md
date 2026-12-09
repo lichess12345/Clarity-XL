@@ -13,3 +13,4 @@
 - **Keep work safe:** push work in progress to a `*-wip` branch after every step; release by merging to `main` with `[release vX.Y.Z]` in the commit message.
 
 - CLAP (1.5.4): `clap_juce_extensions_plugin` in CMakeLists.txt, pinned commit of free-audio/clap-juce-extensions (FetchContent). JUCE 8.0.11+ needs a newer clap-juce-extensions (headless module refactor) - bump both together.
+- **Keep the user manual current (rule since 1.5.7):** every change a user can see or hear updates `docs/MANUAL.md` in the same commit (chapter, signal flow, `version:`), re-renders `docs/img/*.png` (`ClaritySnapshot <png> 0 "<buttonIDs>" 1590`: `""`, `tabMotion`, `tabShaper`, `tabShaper,subSat`, `tabAnalyzer`) and rebuilds the PDF with `python3 docs/build_manual.py <ClaritySnapshot>` (the parameter appendix is generated from the plugin - never edit `docs/PARAMETERS.md` by hand). CI ships `docs/Clarity-XL-Manual.pdf` + `docs/img` in every release zip under `Manual/`.
