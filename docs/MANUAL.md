@@ -1,7 +1,7 @@
 ---
 title: "Clarity-XL User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.5.7"
+version: "1.5.8"
 ---
 
 # 1. Overview
@@ -60,7 +60,7 @@ manual.
 
 ```
 Input -> Volume In -> CLEAN (spectral) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPER (3 bands + OUT CLIP)
-      -> DC removal -> STEREO / M-S EQ -> Auto Gain -> Volume Out -> Output
+      -> DC removal -> STEREO / M-S EQ -> Auto Gain -> Volume Out -> OUT CLIP ceiling guard -> Output
 ```
 
 - Latency is **constant** in every setting (about 156 ms at 48 kHz); your DAW compensates it automatically.
@@ -186,6 +186,9 @@ The detailed view of the same three band shapers plus the output clipper:
 - **OUT CLIP** - a clipper on the *sum* of the three bands (Soft / Hard, **Ceiling**, **Lookahead** 0-5 ms).
   **USE** applies the look-ahead suggested from the measured peak rise time. The band clippers limit each band;
   the sum of the bands can still exceed 0 dBFS - OUT CLIP catches that.
+- **The ceiling is final (since 1.5.8):** Stereo, Auto Gain and Volume Out come after the shaper and could raise the
+  level again (measured: up to 5.8 dB above the ceiling). A guard at the very end enforces the same ceiling again -
+  no extra latency, and it only acts on what exceeds the ceiling (Soft: gentle knee in the top 1 dB).
 - All shaping runs oversampled with anti-derivative anti-aliasing, so even hard clipping stays clean.
 
 # 10. ANALYZER tab

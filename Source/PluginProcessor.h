@@ -164,6 +164,7 @@ public:
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
     float takeShaperDynDb (int band) noexcept { return chain.takeShaperDynDb (band); }
     // 1.5: oversampling lane for a target Nyquist (0 = manual lane), clamped to 1x..8x
+    static void finalCeiling (juce::AudioBuffer<float>&, int nch, int n, int mode, float ceilDb) noexcept;   // 1.5.8 OUT CLIP guard at the end
     static int laneForTarget (int target, double sampleRate) noexcept;
     static void migrateState (juce::ValueTree& tree);
     bool isRenderingOffline() const noexcept { return renderingNow.load(); }

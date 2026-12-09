@@ -472,10 +472,30 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         agShownDb.store (juce::Decibels::gainToDecibels (agGain));
         if (std::abs (ep.outputDb) > 0.001f)
             buffer.applyGain (0, n, juce::Decibels::decibelsToGain (ep.outputDb));
+        // 1.5.8: OUT CLIP ceiling enforced again at the very end. The oversampled clipper in the SHAPER shapes the
+        // sound; Stereo, Auto Gain and Volume Out come after it and could push the output up to ~6 dB above the
+        // ceiling (CLARITY_CLIPSTUDY). This guard adds no latency and only acts on what exceeds the ceiling.
+        if (wet && sp.enabled && sp.clipOn) finalCeiling (buffer, nch, n, sp.clipMode, sp.clipDb);
     }
     capture.push (1, buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
     outMeter.measure (buffer, nch, n);
     outLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+}
+
+void ClarityAudioProcessor::finalCeiling (juce::AudioBuffer<float>& buffer, int nch, int n, int mode, float ceilDb) noexcept
+{
+    // soft: knee only in the top 1 dB (the shaper's soft clipper already shaped the sound - no second saturation)
+    const float c = juce::Decibels::decibelsToGain (ceilDb), k = 0.89f * c;
+    for (int ch = 0; ch < nch; ++ch)
+    {
+        float* d = buffer.getWritePointer (ch);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = d[i], a = std::abs (x);
+            if (mode == 1) d[i] = std::clamp (x, -c, c);                                          // hard
+            else if (a > k) d[i] = std::copysign (k + (c - k) * std::tanh ((a - k) / (c - k)), x); // soft guard
+        }
+    }
 }
 
 int ClarityAudioProcessor::laneForTarget (int target, double sampleRate) noexcept
