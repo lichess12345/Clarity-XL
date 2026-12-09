@@ -16,6 +16,32 @@ static inline float smoothstep (float e0, float e1, float x) noexcept
 
 SpectralEngine::SpectralEngine() { prepare (44100.0, 512, 2); }
 
+// Asymmetric window pair (Mauler & Martin 2007). K = fftSize, M = hop, synthesis length 2M = K/2.
+//   analysis:  rising half of sqrt-Hann over [0, K-M), falling half of sqrt-Hann(2M) over [K-M, K)
+//   synthesis: Hann(2M) / analysis over [K-2M, K-M), falling sqrt-Hann(2M) over [K-M, K), 0 before
+// The product is a periodic Hann of length 2M at the end of the frame; at hop M it sums to 1.
+void SpectralEngine::buildWindows()
+{
+    const int K = fftSize, M = hop, twoM = 2 * M;
+    synthLen = twoM;
+    constexpr double pi = 3.14159265358979323846;
+    auto hann = [pi] (double n, double len) { return 0.5 - 0.5 * std::cos (2.0 * pi * n / len); };
+    anaWin.assign ((size_t) K, 0.0f);
+    synWin.assign ((size_t) K, 0.0f);
+    for (int n = 0; n < K - M; ++n)
+        anaWin[(size_t) n] = (float) std::sqrt (hann (n, 2.0 * (K - M)));
+    for (int n = K - M; n < K; ++n)
+        anaWin[(size_t) n] = (float) std::sqrt (hann (n - (K - twoM), twoM));
+    for (int n = K - twoM; n < K; ++n)
+    {
+        const double prod = hann (n - (K - twoM), twoM);
+        synWin[(size_t) n] = anaWin[(size_t) n] > 1e-9f ? (float) (prod / anaWin[(size_t) n]) : 0.0f;
+    }
+    double sum = 0.0;
+    for (float w : anaWin) sum += w;
+    magNorm = (float) (2.0 / sum);
+}
+
 void SpectralEngine::prepare (double sampleRate, int /*maxBlockSize*/, int numChannels, int orderOffset)
 {
     sr      = sampleRate > 0 ? sampleRate : 44100.0;
@@ -27,9 +53,7 @@ void SpectralEngine::prepare (double sampleRate, int /*maxBlockSize*/, int numCh
 
     fft = std::make_unique<juce::dsp::FFT> (fftOrder);
 
-    window.resize ((size_t) fftSize);
-    for (int n = 0; n < fftSize; ++n)   // periodic Hann
-        window[(size_t) n] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) n / (float) fftSize);
+    buildWindows();
 
     inFifo.assign ((size_t) numCh, std::vector<float> ((size_t) fftSize, 0.0f));
     outFifo.assign ((size_t) numCh, std::vector<float> ((size_t) fftSize, 0.0f));
@@ -115,9 +139,11 @@ void SpectralEngine::process (float* const* ch, int numChannels, int numSamples,
         for (int c = 0; c < nc; ++c)
         {
             const float x   = ch[c][i];
-            const float dry = inFifo[(size_t) c][(size_t) fifoPos];   // delayed by fftSize
-            const float wet = outFifo[(size_t) c][(size_t) fifoPos];
-            outFifo[(size_t) c][(size_t) fifoPos] = 0.0f;
+            // the sample synthLen ago is complete: later frames have no synthesis weight on it
+            const auto rd = (size_t) ((fifoPos + fftSize - synthLen) % fftSize);
+            const float dry = inFifo[(size_t) c][rd];
+            const float wet = outFifo[(size_t) c][rd];
+            outFifo[(size_t) c][rd] = 0.0f;
             inFifo[(size_t) c][(size_t) fifoPos]  = x;
 
             float y;
@@ -142,14 +168,13 @@ void SpectralEngine::process (float* const* ch, int numChannels, int numSamples,
 
 void SpectralEngine::processFrame (const EngineParams& p)
 {
-    const float magNorm = 4.0f / (float) fftSize;  // full-scale sine -> ~0 dB
 
     // Analysis
     for (int c = 0; c < numCh; ++c)
     {
         auto& b = fftBuf[(size_t) c];
         for (int n = 0; n < fftSize; ++n)
-            b[(size_t) n] = inFifo[(size_t) c][(size_t) ((fifoPos + n) % fftSize)] * window[(size_t) n];
+            b[(size_t) n] = inFifo[(size_t) c][(size_t) ((fifoPos + n) % fftSize)] * anaWin[(size_t) n];
         std::fill (b.begin() + fftSize, b.end(), 0.0f);
         fft->performRealOnlyForwardTransform (b.data(), true);
     }
@@ -170,7 +195,6 @@ void SpectralEngine::processFrame (const EngineParams& p)
     computeGains (p);
 
     // Resynthesis
-    const float ola = 2.0f / 3.0f;   // Hann^2, 75% overlap
     for (int c = 0; c < numCh; ++c)
     {
         auto& b = fftBuf[(size_t) c];
@@ -181,8 +205,8 @@ void SpectralEngine::processFrame (const EngineParams& p)
         }
         fft->performRealOnlyInverseTransform (b.data());
         auto& o = outFifo[(size_t) c];
-        for (int n = 0; n < fftSize; ++n)
-            o[(size_t) ((fifoPos + n) % fftSize)] += b[(size_t) n] * window[(size_t) n] * ola;
+        for (int n = fftSize - synthLen; n < fftSize; ++n)   // synthesis window is zero before
+            o[(size_t) ((fifoPos + n) % fftSize)] += b[(size_t) n] * synWin[(size_t) n];
     }
 }
 

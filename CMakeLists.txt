@@ -89,6 +89,12 @@ if(CLARITY_BUILD_TESTS)
     # 1.4.0: loudness meter + TRANSIENT stage (plain C++, no JUCE)
     add_executable(ClarityTransientTest Tests/TransientTest.cpp Source/Loudness.cpp Source/TransientStage.cpp)
 
+    juce_add_console_app(ClarityLatencyProbe PRODUCT_NAME "ClarityLatencyProbe")
+    target_sources(ClarityLatencyProbe PRIVATE Source/SpectralEngine.cpp Source/Enhancer.cpp Source/MotionStage.cpp Source/Crossover.cpp Source/Shaper.cpp Source/StereoTools.cpp Source/CharacterChain.cpp Source/TransientStage.cpp Tests/LatencyProbe.cpp)
+    target_include_directories(ClarityLatencyProbe PRIVATE Source)
+    target_compile_definitions(ClarityLatencyProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ClarityLatencyProbe PRIVATE juce::juce_dsp juce::juce_core PUBLIC juce::juce_recommended_config_flags)
+
     juce_add_console_app(ClarityProbe PRODUCT_NAME "ClarityProbe")
     target_sources(ClarityProbe PRIVATE Source/SpectralEngine.cpp Tests/Probe.cpp)
     target_include_directories(ClarityProbe PRIVATE Source)

@@ -1,6 +1,10 @@
 #pragma once
 // Clarity-XL spectral engine
-// STFT (Hann, 75% overlap) with a linked stereo gain mask made of two parts:
+// STFT with a linked stereo gain mask made of two parts. Since 1.5.0 the STFT uses an
+// asymmetric analysis/synthesis window pair (Mauler & Martin, "A low delay, variable resolution,
+// perfect reconstruction spectral analysis-synthesis system for speech enhancement", EUSIPCO 2007):
+// the analysis window spans the full FFT (frequency resolution unchanged), the synthesis window
+// only its last fftSize/2 samples, so the latency is fftSize/2 instead of fftSize. Hop fftSize/4.
 //  1) Artifact reduction: HPSS-style split (median over time = harmonic,
 //     median over frequency = percussive). Energy that is neither clearly
 //     harmonic nor clearly percussive (shimmer, "watery" codec residue) is
@@ -67,7 +71,7 @@ public:
     void prepare (double sampleRate, int maxBlockSize, int numChannels, int orderOffset = 0);
     int  getFftSize() const noexcept { return fftSize; }
     void reset();
-    int  getLatencySamples() const noexcept { return fftSize; }
+    int  getLatencySamples() const noexcept { return synthLen; }
 
     // In-place processing; params are read once per block.
     void process (float* const* channels, int numChannels, int numSamples, const EngineParams& p);
@@ -79,6 +83,7 @@ public:
     static float bandWeight (float hz, const EngineParams& p) noexcept;
 
 private:
+    void buildWindows();
     void processFrame (const EngineParams& p);
     void computeGains (const EngineParams& p);
     void computeAudibility (float mH2, float mP2);   // fills `audible` (0 = masked .. 1 = clearly audible) per bin
@@ -88,7 +93,9 @@ private:
     int numCh = 2;
 
     std::unique_ptr<juce::dsp::FFT> fft;
-    std::vector<float> window;
+    std::vector<float> anaWin, synWin;               // asymmetric pair, anaWin * synWin = Hann(synthLen) at the frame end
+    int synthLen = 1024;                             // = latency
+    float magNorm = 1.0f;                            // full-scale sine -> 0 dB with the analysis window
 
     std::vector<std::vector<float>> inFifo, outFifo;
     std::vector<std::vector<float>> fftBuf;          // per channel, 2*fftSize
