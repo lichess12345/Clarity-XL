@@ -396,7 +396,7 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
         cp.thresholdDb = b.dynThrDb;
         cp.ratio = b.dynRatio;
         cp.kneeDb = mmc::models::effectiveKneeDb (model, 6.0f);
-        cp.upwardFloorDb = -60.0f;
+        cp.upwardFloorDb = b.dynFloorDb;
         cp.direction = (mmc::Direction) std::clamp (b.dynDir, 0, 2);
         cp.upwardRatio = b.dynDir == 2 ? b.dynUpRatio : 0.0f;   // DUAL: own upward ratio, UP: uses RATIO
         float extreme = 0.0f;
@@ -404,7 +404,15 @@ void ShaperStage::hubBand (int band, float* const* x, int nc, int n, const Shape
         {
             float e = std::abs (x[0][i]);
             if (nc > 1) e = std::max (e, std::abs (x[1][i]));
-            const float gDb = mmc::gain::computeGainDb (h.det.process (e, 0.3f), cp);
+            const float envDb = h.det.process (e, 0.3f);
+            float gDb = mmc::gain::computeGainDb (envDb, cp);
+            if (cp.direction != mmc::Direction::Down)
+            {   // 1.5.2 upward floor: full lift at/above the floor, none 12 dB below it (silence and noise stay down)
+                const float down = cp.direction == mmc::Direction::Dual
+                                 ? mmc::gain::downwardGainDb (envDb, cp.thresholdDb, cp.ratio, cp.kneeDb) : 0.0f;
+                const float fade = std::clamp ((envDb - cp.upwardFloorDb) / 12.0f + 1.0f, 0.0f, 1.0f);
+                gDb = down + (gDb - down) * fade;
+            }
             if (std::abs (gDb) > std::abs (extreme)) extreme = gDb;
             const float g = mmc::dbToLin (gDb);
             for (int c = 0; c < nc; ++c) x[c][i] *= g;
