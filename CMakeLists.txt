@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ClarityXL VERSION 1.5.3 LANGUAGES C CXX)
+project(ClarityXL VERSION 1.5.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,28 @@ juce_add_plugin(ClarityXL
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Fx Restoration
 )
+
+# CLAP (1.5.4) via free-audio/clap-juce-extensions (MIT). -DCLARITY_CLAP=OFF to skip.
+# -DCLAP_JUCE_EXTENSIONS_DIR=... uses a local checkout (with submodules), else a pinned commit is fetched.
+option(CLARITY_CLAP "Build the CLAP plugin" ON)
+if(CLARITY_CLAP)
+    if(NOT DEFINED CLAP_JUCE_EXTENSIONS_DIR)
+        include(FetchContent)
+        FetchContent_Declare(clap_juce_extensions
+            GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+            GIT_TAG 6da5b6dc5b3c342c99409410c2251c3f95a0b761
+            GIT_SUBMODULES_RECURSE ON)
+        FetchContent_GetProperties(clap_juce_extensions)
+        if(NOT clap_juce_extensions_POPULATED)
+            FetchContent_Populate(clap_juce_extensions)
+        endif()
+        set(CLAP_JUCE_EXTENSIONS_DIR ${clap_juce_extensions_SOURCE_DIR})
+    endif()
+    add_subdirectory(${CLAP_JUCE_EXTENSIONS_DIR} clap_juce_ext_build EXCLUDE_FROM_ALL)
+    clap_juce_extensions_plugin(TARGET ClarityXL
+        CLAP_ID "com.clarity-audio.clarity-xl"
+        CLAP_FEATURES audio-effect restoration mastering mixing stereo)
+endif()
 
 target_sources(ClarityXL PRIVATE
     Source/SpectralEngine.cpp
@@ -109,7 +131,7 @@ if(CLARITY_BUILD_TESTS)
     target_include_directories(ClaritySnapshot PRIVATE Source)
     target_compile_definitions(ClaritySnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0
-        JucePlugin_VersionString="1.5.3" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_VersionString="1.5.4" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(ClaritySnapshot PRIVATE juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
 endif()

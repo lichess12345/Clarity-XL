@@ -11,3 +11,5 @@
 - **State migration:** when a parameter replaces an older one, keep the old ID in the layout (rename it "(legacy)") and convert in `ClarityAudioProcessor::migrateState` (runs for host state and user presets); test it in `--proctest`.
 - **Shaper hub:** a band that is hub-neutral (`ShapeBand::hubNeutral()`) must take the old `shapeBand` path so old projects stay bit-exact. `Source/mmc/` is shared with mmCompressor - fix bugs in both repos.
 - **Keep work safe:** push work in progress to a `*-wip` branch after every step; release by merging to `main` with `[release vX.Y.Z]` in the commit message.
+
+- CLAP (1.5.4): `clap_juce_extensions_plugin` in CMakeLists.txt, pinned commit of free-audio/clap-juce-extensions (FetchContent). JUCE 8.0.11+ needs a newer clap-juce-extensions (headless module refactor) - bump both together.
