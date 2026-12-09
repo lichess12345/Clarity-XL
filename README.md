@@ -36,6 +36,8 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 **De-Click** (right panel since 1.5.2; new in 1.4.0, off by default, constant latency ≈ 8 ms):
 a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. A candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter. Factory preset **AI Snap Fix (De-Click)**.
 
+**What's new in 1.5.4:** **CLAP** version for Windows, macOS and Linux (in every release zip under `CLAP/`), built with [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions) (MIT). Same sound, parameters, presets and latency as the VST3. Install: Windows `C:\Program Files\Common Files\CLAP`, macOS `~/Library/Audio/Plug-Ins/CLAP` (then `xattr -cr`), Linux `~/.clap`. Building without CLAP: `-DCLARITY_CLAP=OFF`.
+
 **What's new in 1.5.3:** **Bypass** and **Delta** exclude each other: pressing one switches the other off (before, both could be lit, bypass won and Delta did nothing).
 
 **What's new in 1.5.2:**

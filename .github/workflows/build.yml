@@ -144,11 +144,11 @@ jobs:
         if: runner.os == 'Linux'
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build VST3 + Standalone
+      - name: Build VST3 + CLAP + Standalone
         shell: bash
         run: >
           cmake --build build --config Release --parallel 4
-          --target ${CMAKE_TARGET}_VST3 ${CMAKE_TARGET}_Standalone
+          --target ${CMAKE_TARGET}_VST3 ${CMAKE_TARGET}_CLAP ${CMAKE_TARGET}_Standalone
 
       - name: Package
         id: pkg
@@ -158,9 +158,10 @@ jobs:
           ART="build/${CMAKE_TARGET}_artefacts/Release"
           NAME="${PRODUCT_NAME}-${{ needs.meta.outputs.label }}-${{ matrix.platform }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/VST3" "$STAGE/Standalone"
+          mkdir -p "$STAGE/VST3" "$STAGE/CLAP" "$STAGE/Standalone"
 
           cp -R "$ART/VST3/${PRODUCT_NAME}.vst3" "$STAGE/VST3/"
+          cp -R "$ART/CLAP/${PRODUCT_NAME}.clap" "$STAGE/CLAP/"   # file on Windows/Linux, bundle on macOS
           case "${{ runner.os }}" in
             Windows) cp "$ART/Standalone/${PRODUCT_NAME}.exe" "$STAGE/Standalone/" ;;
             macOS)   cp -R "$ART/Standalone/${PRODUCT_NAME}.app" "$STAGE/Standalone/" ;;
@@ -171,6 +172,7 @@ jobs:
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             # ad-hoc signature so the universal bundles load on Apple Silicon
             codesign --force --deep --sign - "$STAGE/VST3/${PRODUCT_NAME}.vst3"
+            codesign --force --deep --sign - "$STAGE/CLAP/${PRODUCT_NAME}.clap"
             codesign --force --deep --sign - "$STAGE/Standalone/${PRODUCT_NAME}.app"
             lipo -info "$STAGE/VST3/${PRODUCT_NAME}.vst3/Contents/MacOS/${PRODUCT_NAME}"
           fi
