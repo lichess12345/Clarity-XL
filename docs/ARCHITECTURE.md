@@ -14,7 +14,7 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► TRANSIENT ─► Cha
 
 | File | Responsibility |
 |---|---|
-| `SpectralEngine.*` | STFT (periodic Hann, 75 % overlap, OLA 2/3, latency = FFT size). Linked-stereo magnitude, HPSS medians, shimmer score (residual × flux/deviation × spikiness, HF-aware), resonance excess over a smoothed envelope with persistence, soft knee, attack/release per bin, band-weight nodes. Relative level gates (quiet HF of real masters is far below -80 dBFS/bin). Optional masking: artifact reduction scaled by audibility against the Johnston masking threshold of the wanted (harmonic + percussive) signal (1-Bark bands, Schroeder spreading, tonality offset 14.5+z / 5.5 dB). |
+| `SpectralEngine.*` | STFT with an asymmetric window pair (1.5.0, Mauler & Martin): analysis = rising sqrt-Hann over K-M + falling sqrt-Hann(2M), synthesis = Hann(2M)/analysis on the last 2M samples, hop M = K/4, latency = K/2. Linked-stereo magnitude, HPSS medians, shimmer score (residual × flux/deviation × spikiness, HF-aware), resonance excess over a smoothed envelope with persistence, soft knee, attack/release per bin, band-weight nodes. Relative level gates (quiet HF of real masters is far below -80 dBFS/bin). Optional masking: artifact reduction scaled by audibility against the Johnston masking threshold of the wanted (harmonic + percussive) signal (1-Bark bands, Schroeder spreading, tonality offset 14.5+z / 5.5 dB). |
 | `Crossover.*` | `PartitionedFir`: uniform-partitioned overlap-save convolution, several IRs share one input spectrum, IR changes crossfade over one partition, two-slot generation scheme (safe while the audio thread reads). `BandSplitter`: N-band split, modes MinPhase (LR24 + allpass compensation), Analog (LR12, inverted HP), Mixed (IIR below `mixHz`, FIR above), Linear (complementary FIR: bands = differences of low-passes, so the band sum is exact by construction). `designFromMagnitude`: linear-phase FIR from any zero-phase magnitude (dense grid IFFT, Hann window). |
 | `SimdMath.h` | Complex MAC kernels: SSE2 baseline (every x86-64) and AVX2+FMA selected at runtime via CPUID. |
 | `Enhancer.*` | Sub-octave divider (envelope following), 3-band harmonic exciter, Air Regen (bandwidth extension). |
@@ -24,7 +24,7 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► TRANSIENT ─► Cha
 | `StereoTools.*` | One FIR pass per M and S channel with two outputs (below/above bass-mono frequency) that already contain the M/S EQ and the air band: bass mono, width, audition, mid/side volume, balance - all linear phase, time aligned. Redesign rate-limited, crossfaded. |
 | `Analyzer.*` | Lock-free capture ring (audio thread) + FFT on the GUI thread, Blackman-Harris, prefix-sum fractional-octave smoothing. `AiCheck` (1.4.0): reads only new audio from the ring (monotonic sample counter), 4096 Hann frames of M/S, accumulates shimmer / fog / bass S/M / S/M since reset. |
 | `Loudness.*` | (1.4.0) BS.1770-4 meter: K-weighting for any sample rate, 100 ms hops, momentary / short-term, integrated via a 0.05 dB histogram of gating blocks (absolute -70, relative -10 LU); true peak by 4x polyphase Kaiser sinc. Audio thread, results in atomics. |
-| `TransientStage.*` | (1.4.0) De-click (linear-phase complementary 2.5 kHz FIR split, run detection with look-ahead, gain only on the high band, gain 1 = delayed input bit-exact) followed by a linked transient shaper. Placed after CLEAN; constant latency in every setting. |
+| `TransientStage.*` | (1.4.0) De-click (linear-phase complementary 2.5 kHz FIR split, run detection with look-ahead, gain only on the high band, gain 1 = delayed input bit-exact; 1.5.0: 2.5 ms confirmation window cancels broadband onsets) followed by a linked transient shaper. Placed after CLEAN; constant latency in every setting. |
 | `PluginProcessor.*` | Parameters, presets, stage order (`processClean`, `removeDc`, `processStereo`, `applyAutoGain`), latency bookkeeping, bit-exact bypass. |
 | `PluginEditor.*` | Scaled fixed-aspect UI (1060×740 base), tabs, panels, draggable nodes (reduction weights, M/S EQ), meters. Timers only run for visible tabs. |
 
@@ -36,6 +36,6 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► TRANSIENT ─► Cha
 5. **Real-time safety.** No locks; IR redesign happens on the audio thread but is rate limited; GUI reads atomics / double buffers.
 
 ## Known limitations / ideas
-- Latency ≈ 200 ms @ 48 kHz (linear-phase FIRs + 4096 STFT). A low-latency mode (IIR only, smaller FFT) would be a good contribution.
+- Latency ≈ 156 ms @ 48 kHz (1.5.0): CLEAN 47, Motion/Shaper band splitters 56, Stereo FIR 45, TRANSIENT 8. `ClarityLatencyProbe` prints the breakdown. LIVE mode ≈ 15 ms.
 - Enhancer's internal IIR filters only shape generated content; they are not linear phase.
 - No AAX/AU/CLAP targets configured (JUCE supports them).

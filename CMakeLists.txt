@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ClarityXL VERSION 1.4.0 LANGUAGES C CXX)
+project(ClarityXL VERSION 1.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,6 +89,12 @@ if(CLARITY_BUILD_TESTS)
     # 1.4.0: loudness meter + TRANSIENT stage (plain C++, no JUCE)
     add_executable(ClarityTransientTest Tests/TransientTest.cpp Source/Loudness.cpp Source/TransientStage.cpp)
 
+    juce_add_console_app(ClarityLatencyProbe PRODUCT_NAME "ClarityLatencyProbe")
+    target_sources(ClarityLatencyProbe PRIVATE Source/SpectralEngine.cpp Source/Enhancer.cpp Source/MotionStage.cpp Source/Crossover.cpp Source/Shaper.cpp Source/StereoTools.cpp Source/CharacterChain.cpp Source/TransientStage.cpp Tests/LatencyProbe.cpp)
+    target_include_directories(ClarityLatencyProbe PRIVATE Source)
+    target_compile_definitions(ClarityLatencyProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ClarityLatencyProbe PRIVATE juce::juce_dsp juce::juce_core PUBLIC juce::juce_recommended_config_flags)
+
     juce_add_console_app(ClarityProbe PRODUCT_NAME "ClarityProbe")
     target_sources(ClarityProbe PRIVATE Source/SpectralEngine.cpp Tests/Probe.cpp)
     target_include_directories(ClarityProbe PRIVATE Source)
@@ -100,7 +106,7 @@ if(CLARITY_BUILD_TESTS)
     target_include_directories(ClaritySnapshot PRIVATE Source)
     target_compile_definitions(ClaritySnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0
-        JucePlugin_VersionString="1.4.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_VersionString="1.5.0" JucePlugin_Name="Clarity-XL" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(ClaritySnapshot PRIVATE juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
 endif()

@@ -13,11 +13,13 @@ void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels, 
     {
         auto& L = lanes[(size_t) i];
         const int factor = 1 << i;
-        if (live && i > 0) { L.os.reset(); L.latency = 0; continue; }   // LIVE: 1x lane only
+        if (live && i > liveLane) { L.os.reset(); L.latency = 0; continue; }   // LIVE: 1x + 2x lanes only
         if (i > 0)
         {
-            L.os = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) numCh, (size_t) i,
-                       juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+            // LIVE: polyphase IIR half-band (minimum phase, ~4 samples); otherwise linear-phase FIR
+            const auto type = live ? juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR
+                                   : juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple;
+            L.os = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) numCh, (size_t) i, type, true, true);
             L.os->initProcessing ((size_t) std::max (1, maxBlock));
             L.latency = (int) std::lround (L.os->getLatencyInSamples());
         }
@@ -25,10 +27,15 @@ void CharacterChain::prepare (double sampleRate, int maxBlock, int numChannels, 
         L.enhancer.prepare (sampleRate * factor, std::max (1, maxBlock) * factor, numCh);
         enhMax = std::max (enhMax, L.latency);
     }
-    for (auto& L : lanes) L.pad.prepare (numCh, enhMax - L.latency);
+    for (int i = 0; i < numLanes; ++i)
+    {
+        auto& L = lanes[(size_t) i];
+        if (live && i > liveLane) { L.pad.prepare (numCh, 0); continue; }
+        L.pad.prepare (numCh, enhMax - L.latency);
+    }
     const int fir = live ? 0 : firLengthFor (sampleRate);
-    motion.prepare (sampleRate, maxBlock, numCh, fir, 256);
-    shaper.prepare (sampleRate, maxBlock, numCh, fir, 256, live);
+    motion.prepare (sampleRate, maxBlock, numCh, fir, firPartition);
+    shaper.prepare (sampleRate, maxBlock, numCh, fir, firPartition, live);
 }
 
 void CharacterChain::process (juce::AudioBuffer<float>& buffer, int numChannels, int laneIndex,
@@ -38,7 +45,7 @@ void CharacterChain::process (juce::AudioBuffer<float>& buffer, int numChannels,
     const int nc = std::min ({ numChannels, numCh, buffer.getNumChannels() });
     const int n = buffer.getNumSamples();
     if (nc <= 0 || n <= 0) return;
-    laneIndex = liveMode ? 0 : std::clamp (laneIndex, 0, numLanes - 1);
+    laneIndex = liveMode ? liveLane : std::clamp (laneIndex, 0, numLanes - 1);
     auto& L = lanes[(size_t) laneIndex];
 
     const bool doEnh = active && enhanceOn && Enhancer::isActive (ep);

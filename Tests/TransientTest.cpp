@@ -150,6 +150,24 @@ int main()
         std::snprintf (b, sizeof b, "change below ~2 kHz near clicks tiny (rms %.2g, target < 2e-3)", lowErr);
         check (lowErr < 2e-3, b);
     }
+    {   // 1.5.0: a broadband transient (impulse / drum click: energy below 2.5 kHz too) is not a codec snap
+        auto L = music, R = music;
+        std::vector<int> at;
+        for (int c = 0; c < 6; ++c)
+        {
+            const int s0 = 6000 + c * 14000; at.push_back (s0);
+            L[(size_t) s0] += 0.8f; L[(size_t) s0 + 1] -= 0.3f;   // sharp broadband click (bass to treble)
+            for (int i = 0; i < 2400; ++i)                          // with a low-frequency body, like a kick / tom
+                L[(size_t) (s0 + i)] += (float) (0.6 * std::sin (2 * pi * 120 * i / sr) * std::exp (-i / 600.0));
+        }
+        auto L0 = L;
+        TransientParams p; p.declickOn = true; p.declickAmount = 1.0f; p.declickSens = 0.5f;
+        int lat = 0, clicks = 0; runStage (L, R, p, lat, &clicks);
+        double maxDiff = 0;
+        for (int i = lat; i < N; ++i) maxDiff = std::max (maxDiff, (double) std::abs (L[(size_t) i] - L0[(size_t) (i - lat)]));
+        char b[160]; std::snprintf (b, sizeof b, "6 broadband transients left alone (clicks %d, max diff %.2g)", clicks, maxDiff);
+        check (clicks == 0 && maxDiff < 1e-6, b);
+    }
     {   // shaper: attack +100 % boosts onsets, attack -100 % softens them; zero = bit-exact
         std::vector<float> drum ((size_t) N, 0.0f);
         for (int b0 = 2400; b0 + 9600 < N; b0 += 24000)

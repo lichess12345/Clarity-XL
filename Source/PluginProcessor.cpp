@@ -209,7 +209,7 @@ void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
     chain.prepare (sampleRate, samplesPerBlock, nch, live);
     // long FIR for bass mono + M/S EQ (fine resolution down to ~40 Hz); LIVE: minimum phase, short partitions
-    stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), live ? 64 : 256, live);
+    stereo.prepare (sampleRate, samplesPerBlock, 2 * clarity::CharacterChain::firLengthFor (sampleRate), live ? 64 : clarity::CharacterChain::firPartition, live);
     const int stereoLat = stereo.getLatency();
     cleanWasOn = false;   // engines start empty: warm up with dry, then fade in
     transStage.prepare (sampleRate, nch);

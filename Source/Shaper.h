@@ -70,7 +70,7 @@ class ShaperStage
 {
 public:
     static constexpr int numLanes = 4;   // 1x 2x 4x 8x
-    // live: IIR band split, no oversampling lanes, no output look-ahead (latency 2 samples)
+    // live: IIR band split, one 2x lane with a polyphase IIR half-band, no output look-ahead
     void prepare (double sampleRate, int maxBlock, int numChannels, int firLength, int firBlock, bool live = false);
     int  getLatency() const noexcept { return split.getLatency() + osMax; }
     void process (float* const* ch, int numChannels, int numSamples, const ShaperParams& p, int lane);

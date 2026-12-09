@@ -185,7 +185,10 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
 {
     sr = sampleRate; numCh = std::max (1, numChannels); maxBlk = std::max (16, maxBlock);
     split.prepare (sr, numCh, 2, live ? 0 : firLength, firBlock);
-    activeLanes = live ? 1 : numLanes;
+    // LIVE (1.5.0): a 2x lane with a polyphase IIR half-band (a few samples of latency) instead of none
+    activeLanes = live ? 2 : numLanes;
+    const auto osType = live ? juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR
+                             : juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple;
     osMax = 0;
     for (int i = 0; i < activeLanes; ++i)
     {
@@ -197,8 +200,7 @@ void ShaperStage::prepare (double sampleRate, int maxBlock, int numChannels, int
             o.reset();
             if (i > 0)
             {
-                o = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) numCh, (size_t) i,
-                        juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+                o = std::make_unique<juce::dsp::Oversampling<float>> ((size_t) numCh, (size_t) i, osType, true, true);
                 o->initProcessing ((size_t) maxBlk);
                 L.latency = (int) std::lround (o->getLatencyInSamples());
             }

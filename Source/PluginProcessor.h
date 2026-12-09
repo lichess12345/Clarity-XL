@@ -158,6 +158,7 @@ public:
     clarity::LoudnessMeter inLoud, outLoud;
     void resetLoudness() noexcept { inLoud.requestReset(); outLoud.requestReset(); }
     int declickCount() const noexcept { return transStage.clicksFound(); }
+    int transientLatency() const noexcept { return transStage.getLatencySamples(); }
     float autoGainDb() const noexcept { return agShownDb.load(); }
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }

@@ -1,4 +1,5 @@
 #include "TransientStage.h"
+#include "SimdMath.h"
 #include <algorithm>
 #include <cmath>
 
@@ -34,7 +35,8 @@ void TransientStage::prepare (double sampleRate, int /*maxChannels*/)
 
     ramp   = std::max (4, (int) std::lround (0.0005 * sr));   // 0.5 ms
     maxRun = std::max (8, (int) std::lround (0.003 * sr));    // a click is at most 3 ms above threshold
-    look   = maxRun + 2 * ramp + 4;                           // the decision is made before the audio leaves
+    confirmWait = std::max (ramp + 1, (int) std::lround (0.0025 * sr));   // 2.5 ms to see a broadband onset
+    look   = maxRun + confirmWait + 2 * ramp + 4;             // the decision is made before the audio leaves
     shLook = ramp;                                            // shaper look-ahead 0.5 ms
     latency = firDelay + look + shLook;
 
@@ -45,11 +47,13 @@ void TransientStage::prepare (double sampleRate, int /*maxChannels*/)
         c.xOut.prepare (look);
         c.hpOut.prepare (look);
         c.gain.assign ((size_t) look, 1.0f); c.gainPos = 0;
+        c.lowHist.prepare (std::max (1, (int) std::lround (0.003 * sr)));
     }
     for (auto& r : shDelay) r.prepare (shLook);
 
     auto coef = [this] (double ms) { return (float) std::exp (-1.0 / (0.001 * ms * sr)); };
     decayFast = coef (0.3);
+    decayLowPeak = coef (50.0);
     refCoef = 1.0f - coef (20.0);
     aFastA = coef (0.1);  aSlowA = coef (15.0);
     rFast  = coef (50.0); rSlow  = coef (30.0); rLong = coef (300.0);
@@ -67,7 +71,9 @@ void TransientStage::reset()
         std::fill (c.hpOut.d.begin(), c.hpOut.d.end(), 0.0f);
         std::fill (c.gain.begin(), c.gain.end(), 1.0f);
         c.fastEnv = 0.0f; c.refMs = 0.0f; c.inRun = false; c.runLen = 0; c.runPeak = 0.0f; c.longRun = false;
-        c.releaseLeft = 0; c.releaseGain = 1.0f; c.refRun = 0.0f; c.warm = 0;
+        c.refRun = 0.0f; c.warm = 0; c.pendWait = 0; c.pendAgo = 0;
+        c.lowMs = c.lowRun = 0.0f;
+        std::fill (c.lowHist.d.begin(), c.lowHist.d.end(), 0.0f);
     }
     for (auto& r : shDelay) std::fill (r.d.begin(), r.d.end(), 0.0f);
     eFast = eSlow = eHold = eShort = 0.0f; shGain = 1.0f;
@@ -78,10 +84,19 @@ float TransientStage::firLow (DeclickChannel& c, float x) noexcept
     c.firPos = (c.firPos == 0 ? firLen : c.firPos) - 1;
     c.firHist[(size_t) c.firPos] = x;
     c.firHist[(size_t) c.firPos + (size_t) firLen] = x;
-    const float* xs = c.firHist.data() + c.firPos;   // xs[k] = x[n - k]
-    float acc = 0.0f;
-    for (int k = 0; k < firLen; ++k) acc += fir[(size_t) k] * xs[k];
-    return acc;
+    return simd::dot (fir.data(), c.firHist.data() + c.firPos, firLen);   // history[k] = x[n - k]
+}
+
+void TransientStage::writeClickGain (DeclickChannel& s, int pos, int endAgo, int len, float g) const noexcept
+{
+    // gain slots are written ahead of the output: slot (pos - j) holds the sample j samples back
+    const int L = look;
+    auto slot = [&] (int j) -> float& { return s.gain[(size_t) (((pos - j) % L + L) % L)]; };
+    auto rampGain = [&] (int k) { const float t = (float) k / (float) (ramp + 1);
+                                  return g + (1.0f - g) * 0.5f * (1.0f - std::cos ((float) kPi * t)); };
+    for (int j = endAgo; j < endAgo + len; ++j)            slot (j) = std::min (slot (j), g);
+    for (int k = 1; k <= ramp; ++k) slot (endAgo + len - 1 + k) = std::min (slot (endAgo + len - 1 + k), rampGain (k));   // fade in
+    for (int k = 1; k <= ramp && endAgo - k >= 0; ++k) slot (endAgo - k) = std::min (slot (endAgo - k), rampGain (k));   // fade out
 }
 
 void TransientStage::declick (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept
@@ -102,70 +117,16 @@ void TransientStage::declick (float* const* ch, int nch, int n, const TransientP
             const float xd = s.xDelay.push (x);   // aligned with lp
             const float hp = xd - lp;
 
-            // gain slot of the current sample: read what was written L samples ago, then write the new one
+            // gain slot of the current sample: read what was written L samples ago, reset it for the new one
             const int pos = s.gainPos;
             const float gOut = s.gain[(size_t) pos];
-            float gNow = 1.0f;
-            if (s.releaseLeft > 0)
-            {
-                const float t = 1.0f - (float) s.releaseLeft / (float) (ramp + 1);
-                gNow = s.releaseGain + (1.0f - s.releaseGain) * 0.5f * (1.0f - std::cos ((float) kPi * t));
-                --s.releaseLeft;
-            }
-            s.gain[(size_t) pos] = gNow;
+            s.gain[(size_t) pos] = 1.0f;
 
             if (on)
-            {
-                const float a = std::abs (hp);
-                s.fastEnv = std::max (a, s.fastEnv * decayFast);
-                // the level before the event: a slow RMS of the high band, frozen while a run lasts
-                if (! s.inRun) s.refRun = s.refMs;
-                s.refMs += refCoef * (hp * hp - s.refMs);
-                if (s.warm < L) ++s.warm;
-                const float thr = k * std::sqrt (s.refRun) + 1e-5f;
-                if (! s.inRun)
-                {
-                    if (s.fastEnv > thr && s.warm >= L)
-                    {
-                        s.inRun = true; s.runLen = 1; s.runPeak = a; s.longRun = false;
-                    }
-                }
-                else
-                {
-                    ++s.runLen;
-                    s.runPeak = std::max (s.runPeak, a);
-                    if (s.runLen > maxRun) s.longRun = true;
-                    if (s.longRun) s.refRun = s.refMs;   // not a click: follow the new level
-                    if (s.fastEnv <= thr)   // back to the level before the event
-                    {
-                        if (! s.longRun && s.runPeak > thr)
-                        {
-                            // pull the click's high band down towards the threshold
-                            const float full = std::clamp (thr / s.runPeak, 0.03f, 1.0f);
-                            const float g = std::pow (full, amount);
-                            for (int j = 0; j < s.runLen && j < L; ++j)
-                            {
-                                auto& slot = s.gain[(size_t) ((pos - j + L) % L)];
-                                slot = std::min (slot, g);
-                            }
-                            for (int j = 1; j <= ramp && s.runLen - 1 + j < L; ++j)   // fade in before the run
-                            {
-                                const float t = (float) j / (float) (ramp + 1);
-                                const float gr = g + (1.0f - g) * 0.5f * (1.0f - std::cos ((float) kPi * t));
-                                auto& slot = s.gain[(size_t) ((pos - (s.runLen - 1) - j + L * 2) % L)];
-                                slot = std::min (slot, gr);
-                            }
-                            s.releaseGain = std::min (g, s.releaseLeft > 0 ? s.releaseGain : 1.0f);
-                            s.releaseLeft = ramp;   // fade out after the run
-                            clickCount.fetch_add (1, std::memory_order_relaxed);
-                        }
-                        s.inRun = false; s.runLen = 0; s.longRun = false;
-                    }
-                }
-            }
+                detect (s, pos, hp, lp, k, amount);
             else
             {
-                s.inRun = false; s.runLen = 0; s.fastEnv = 0.0f;
+                s.inRun = false; s.runLen = 0; s.fastEnv = 0.0f; s.pendWait = 0;
                 s.refMs += refCoef * (hp * hp - s.refMs);
             }
 
@@ -175,6 +136,67 @@ void TransientStage::declick (float* const* ch, int nch, int n, const TransientP
             d[i] = gOut >= 1.0f ? xo : xo - (1.0f - gOut) * ho;   // gain 1: the delayed input, bit-exact
         }
     }
+}
+
+void TransientStage::detect (DeclickChannel& s, int pos, float hp, float lp, float k, float amount) noexcept
+{
+    const float a = std::abs (hp);
+    s.fastEnv = std::max (a, s.fastEnv * decayFast);
+    // level before the event: slow RMS of the high band, frozen while a run lasts
+    if (! s.inRun) s.refRun = s.refMs;
+    s.refMs += refCoef * (hp * hp - s.refMs);
+    // low band peak (instant attack, 50 ms release), also remembered 3 ms back (before the FIR's pre-ringing)
+    s.lowMs = std::max (std::abs (lp), s.lowMs * decayLowPeak);
+    const float lowBefore = s.lowHist.push (s.lowMs);
+    if (s.warm < look) ++s.warm;
+    const float thr = k * std::sqrt (s.refRun) + 1e-5f;
+
+    // a finished run waits confirmWait samples: if the low band rises meanwhile, it was a broadband transient
+    if (s.pendWait > 0)
+    {
+        ++s.pendAgo;
+        if (s.lowMs > 1.5f * s.pendLowRef + 1e-4f) s.pendWait = 0;   // cancelled
+        else if (--s.pendWait == 0)
+        {
+            writeClickGain (s, pos, s.pendAgo, s.pendLen, s.pendGain);
+            clickCount.fetch_add (1, std::memory_order_relaxed);
+        }
+    }
+
+    if (! s.inRun)
+    {
+        if (s.fastEnv > thr && s.warm >= look)
+        {
+            s.inRun = true; s.runLen = 1; s.runPeak = a; s.longRun = false;
+            s.lowRun = lowBefore;
+            if (s.pendWait > 0)   // a burst right after another: one event from the first one's start
+            {
+                s.runLen = s.pendAgo + s.pendLen;
+                s.runPeak = std::max (a, s.pendPeak);
+                s.lowRun = s.pendLowRef;
+                s.pendWait = 0;
+            }
+        }
+        return;
+    }
+    ++s.runLen;
+    s.runPeak = std::max (s.runPeak, a);
+    if (s.runLen > maxRun) { s.longRun = true; s.refRun = s.refMs; }   // not a click: follow the new level
+    if (s.fastEnv > thr) return;
+
+    // back to the level before the event: a short burst is a click candidate
+    const bool broadband = s.lowMs > 1.5f * s.lowRun + 1e-4f;
+    if (! s.longRun && ! broadband && s.runPeak > thr && s.pendWait == 0)
+    {
+        const float full = std::clamp (thr / s.runPeak, 0.03f, 1.0f);   // pull the burst down towards the threshold
+        s.pendGain = std::pow (full, amount);
+        s.pendLen = s.runLen;
+        s.pendAgo = 0;
+        s.pendLowRef = s.lowRun;
+        s.pendPeak = s.runPeak;
+        s.pendWait = confirmWait;
+    }
+    s.inRun = false; s.runLen = 0; s.longRun = false;
 }
 
 void TransientStage::shape (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept

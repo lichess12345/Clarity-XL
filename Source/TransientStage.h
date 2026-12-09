@@ -6,7 +6,9 @@
 // fast envelope is compared with its level before the event. A run above the threshold counts as a
 // click only if it is short (<= 3 ms) and the level falls back to where it was; then only the high
 // band of that run is lowered (0.5 ms raised-cosine ramps). Longer events (hi-hats, consonants)
-// are left alone. Gain 1 passes the delayed input bit-exactly.
+// are left alone, and so are broadband onsets (1.5.0): if the band below the split rises at the
+// same moment, it is a real transient (drum hit, pluck, click track), not a codec snap. Gain 1
+// passes the delayed input bit-exactly.
 //
 // Shaper: stereo-linked envelope followers. Attack = fast minus slow envelope (onsets),
 // Sustain = slow-release minus fast-release envelope (tails). 0.5 ms look-ahead.
@@ -58,22 +60,26 @@ private:
         Ring hpOut;                                   // high band delayed by look-ahead
         std::vector<float> gain; int gainPos = 0;     // gain for the high band, written ahead, read look-ahead later
         float fastEnv = 0.0f, refMs = 0.0f, refRun = 0.0f; int warm = 0;
+        float lowMs = 0.0f, lowRun = 0.0f;           // low band peak now / before the event
+        Ring lowHist;                                 // slow low-band peak, 3 ms back
         bool inRun = false; int runLen = 0; float runPeak = 0.0f; bool longRun = false;
-        int releaseLeft = 0; float releaseGain = 1.0f;
+        int pendWait = 0, pendAgo = 0, pendLen = 0; float pendGain = 1.0f, pendLowRef = 0.0f, pendPeak = 0.0f;   // click awaiting confirmation
     };
 
     float firLow (DeclickChannel&, float x) noexcept;
     void declick (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept;
+    void detect (DeclickChannel&, int pos, float hp, float lp, float k, float amount) noexcept;
+    void writeClickGain (DeclickChannel&, int pos, int endAgo, int len, float g) const noexcept;
     void shape (float* const* ch, int nch, int n, const TransientParams& p, bool active) noexcept;
 
     double sr = 48000.0;
-    int firLen = 127, firDelay = 63, look = 168, ramp = 24, maxRun = 144, shLook = 24, latency = 0;
+    int firLen = 127, firDelay = 63, look = 168, ramp = 24, maxRun = 144, confirmWait = 120, shLook = 24, latency = 0;
     std::vector<float> fir;
     std::array<DeclickChannel, 2> dc;
     std::array<Ring, 2> shDelay;
     // shaper envelopes (linked)
     float eFast = 0.0f, eSlow = 0.0f, eHold = 0.0f, eShort = 0.0f, shGain = 1.0f;
-    float aFastA = 0, aSlowA = 0, rFast = 0, rSlow = 0, rLong = 0, gSmooth = 0, decayFast = 0, refCoef = 0;
+    float decayLowPeak = 0, aFastA = 0, aSlowA = 0, rFast = 0, rSlow = 0, rLong = 0, gSmooth = 0, decayFast = 0, refCoef = 0;
     std::atomic<int> clickCount { 0 };
 };
 
