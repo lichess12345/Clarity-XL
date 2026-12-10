@@ -3,11 +3,11 @@ name: Build & Release
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', 'easyaudio-v*']
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release-Tag (z. B. v1.0.0). Leer lassen = nur bauen, kein Release.'
+        description: 'Release tag (e.g. easyaudio-v1.0.0). Leer lassen = nur bauen, kein Release.'
         required: false
         default: ''
 
@@ -20,14 +20,14 @@ concurrency:
 
 env:
   JUCE_VERSION: 8.0.4          # same version Build-Windows.bat uses
-  PRODUCT_NAME: Clarity-XL     # PRODUCT_NAME in juce_add_plugin (bundle file names)
+  PRODUCT_NAME: EasyAudio      # PRODUCT_NAME in juce_add_plugin (bundle file names)
   CMAKE_TARGET: ClarityXL      # target name in juce_add_plugin
   TEST_OPTION: CLARITY_BUILD_TESTS
 
 jobs:
   # ---------------------------------------------------------------------------
   # Release tag / version label
-  #   - push of tag v*                        -> release with that tag
+  #   - push of tag v* / easyaudio-v*         -> release with that tag (EasyAudio = formerly Clarity-XL)
   #   - workflow_dispatch with release_tag v* -> release with that tag
   #   - push to main whose commit message contains "[release vX.Y.Z]" -> release
   #   - anything else                         -> build only (label dev-<sha>)
@@ -45,15 +45,16 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           TAG=""
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_REF" == refs/tags/easyaudio-v* ]]; then
             TAG="$GITHUB_REF_NAME"
-          elif [[ "$INPUT_TAG" == v* ]]; then
+          elif [[ "$INPUT_TAG" == v* || "$INPUT_TAG" == easyaudio-v* ]]; then
             TAG="$INPUT_TAG"
-          elif [[ "$GITHUB_REF" == refs/heads/main && "$COMMIT_MSG" =~ \[release\ (v[0-9][0-9A-Za-z.+-]*)\] ]]; then
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$COMMIT_MSG" =~ \[release\ ((easyaudio-)?v[0-9][0-9A-Za-z.+-]*)\] ]]; then
             TAG="${BASH_REMATCH[1]}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "label=${TAG:-dev-${GITHUB_SHA::7}}" >> "$GITHUB_OUTPUT"
+          LABEL="${TAG#easyaudio-}"   # zip names: EasyAudio-v1.0.0-<platform>.zip
+          echo "label=${LABEL:-dev-${GITHUB_SHA::7}}" >> "$GITHUB_OUTPUT"
           echo "Release tag: '${TAG}'"
 
   # ---------------------------------------------------------------------------
@@ -169,7 +170,7 @@ jobs:
           esac
           cp LICENSE README.md "$STAGE/" 2>/dev/null || true
           mkdir -p "$STAGE/Manual/img"   # user manual (PDF) + the screenshots it uses
-          cp docs/Clarity-XL-Manual.pdf "$STAGE/Manual/" 2>/dev/null || true
+          cp docs/EasyAudio-Manual.pdf "$STAGE/Manual/" 2>/dev/null || true
           cp docs/img/*.png "$STAGE/Manual/img/" 2>/dev/null || true
 
           if [[ "${{ runner.os }}" == "macOS" ]]; then

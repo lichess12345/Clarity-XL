@@ -375,7 +375,7 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     nextBtn.onClick = [this] { const int n = proc.getNumPrograms(); proc.setCurrentProgram ((proc.getCurrentProgram() + 1) % n); };
     presetBtn.onClick = [this] { showPresetMenu(); };
     saveBtn.onClick = [this] { askSavePreset(); };
-    saveBtn.setTooltip ("Save the current settings as your own preset (Documents/Clarity-XL Presets)");
+    saveBtn.setTooltip ("Save the current settings as your own preset (Documents/EasyAudio Presets)");
 
     liveBtn.setComponentID ("block");
     liveBtn.setClickingTogglesState (true);
@@ -408,7 +408,7 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
             blockAtt[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ids[i], *tg[i]);
         }
     }
-    deltaBtn.setTooltip ("Delta: hear only what Clarity-XL removes. Switches Bypass off.");
+    deltaBtn.setTooltip ("Delta: hear only what EasyAudio removes. Switches Bypass off.");
 
     setupKnob (strength, ParamID::strength, "Strength");
     setupKnob (detail, ParamID::detail, "Detail");
@@ -635,11 +635,15 @@ void ClarityMainView::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
     // title
-    g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
-    g.setColour (text); g.drawText ("CLARITY", 18, 10, 110, 28, juce::Justification::left);
-    g.setColour (accent); g.drawText ("-XL", 113, 10, 50, 28, juce::Justification::left);
+    // product name "EasyAudio" (formerly Clarity-XL, renamed in 1.0.0): EASY in text colour, AUDIO in accent
+    const juce::Font titleFont (juce::FontOptions (22.0f, juce::Font::bold));
+    g.setFont (titleFont);
+    const int easyW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (titleFont, "EASY")) + 1;
+    const int audioW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (titleFont, "AUDIO")) + 1;
+    g.setColour (text); g.drawText ("EASY", 18, 10, easyW, 28, juce::Justification::left);
+    g.setColour (accent); g.drawText ("AUDIO", 18 + easyW, 10, audioW, 28, juce::Justification::left);
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
-    g.setColour (textDim); g.drawText ("v" JucePlugin_VersionString, 162, 17, 60, 16, juce::Justification::left);
+    g.setColour (textDim); g.drawText ("v" JucePlugin_VersionString, 18 + easyW + audioW + 6, 17, 60, 16, juce::Justification::left);
 
     // RESYNTHESIS under the graph (1.5.2): three cards, each with a mini frequency bar showing where it acts
     // (after Ozone Exciter / HarmonEQ band views and ToneBoosters Enhancer's sub / supra split)

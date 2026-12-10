@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ClarityXL VERSION 1.5.9 LANGUAGES C CXX)
+project(ClarityXL VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,8 +17,8 @@ endif()
 add_subdirectory(${JUCE_DIR} juce_build)
 
 juce_add_plugin(ClarityXL
-    COMPANY_NAME "Clarity Audio"
-    PRODUCT_NAME "Clarity-XL"
+    COMPANY_NAME "EasyAudio"
+    PRODUCT_NAME "EasyAudio"   # formerly Clarity-XL (renamed in 1.0.0; plugin/manufacturer codes and CLAP ID unchanged)
     PLUGIN_MANUFACTURER_CODE Clrt
     PLUGIN_CODE Clxl
     FORMATS VST3 Standalone

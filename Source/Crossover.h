@@ -94,7 +94,7 @@ public:
     {
         XoverMode mode = XoverMode::MinPhase;
         std::array<float, maxX> hz { 150.0f, 1200.0f, 6000.0f };
-        float mixHz = 140.0f;   // Mixed: below = min phase, above = linear phase
+        float mixHz = 250.0f;   // Mixed: below = min phase, above = linear phase
         int slope = 4;          // FIR magnitude order: 2 / 4 / 8 (12 / 24 / 48 dB/oct)
     };
 

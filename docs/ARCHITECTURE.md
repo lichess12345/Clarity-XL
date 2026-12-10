@@ -1,4 +1,6 @@
-# Clarity-XL architecture
+# EasyAudio architecture
+
+(EasyAudio was called Clarity-XL until 1.5.9; source files, classes and test targets keep the `Clarity` prefix.)
 
 Signal flow (all stages latency-aligned, total latency constant for every setting):
 
@@ -17,7 +19,7 @@ input ─► Volume In ─► CLEAN (STFT engine[s]) ─► DE-CLICK ─► Char
 | File | Responsibility |
 |---|---|
 | `SpectralEngine.*` | STFT with an asymmetric window pair (1.5.0, Mauler & Martin): analysis = rising sqrt-Hann over K-M + falling sqrt-Hann(2M), synthesis = Hann(2M)/analysis on the last 2M samples, hop M = K/4, latency = K/2. Linked-stereo magnitude, HPSS medians, shimmer score (residual × flux/deviation × spikiness, HF-aware), resonance excess over a smoothed envelope with persistence, soft knee, attack/release per bin, band-weight nodes. Relative level gates (quiet HF of real masters is far below -80 dBFS/bin). Optional masking: artifact reduction scaled by audibility against the Johnston masking threshold of the wanted (harmonic + percussive) signal (1-Bark bands, Schroeder spreading, tonality offset 14.5+z / 5.5 dB). |
-| `Crossover.*` | `PartitionedFir`: uniform-partitioned overlap-save convolution, several IRs share one input spectrum, IR changes crossfade over one partition, two-slot generation scheme (safe while the audio thread reads). `BandSplitter`: N-band split, modes MinPhase (LR24 + allpass compensation), Analog (LR12, inverted HP), Mixed (IIR below `mixHz`, FIR above), Linear (complementary FIR: bands = differences of low-passes, so the band sum is exact by construction). `designFromMagnitude`: linear-phase FIR from any zero-phase magnitude (dense grid IFFT, Hann window). |
+| `Crossover.*` | `PartitionedFir`: uniform-partitioned overlap-save convolution, several IRs share one input spectrum, IR changes crossfade over one partition, two-slot generation scheme (safe while the audio thread reads). `BandSplitter`: N-band split, modes MinPhase (LR24 + allpass compensation), Analog (LR12, inverted HP), Mixed (IIR below `mixHz`, default 250 Hz, FIR above), Linear (complementary FIR: bands = differences of low-passes, so the band sum is exact by construction). `designFromMagnitude`: linear-phase FIR from any zero-phase magnitude (dense grid IFFT, Hann window). |
 | `SimdMath.h` | Complex MAC kernels: SSE2 baseline (every x86-64) and AVX2+FMA selected at runtime via CPUID. |
 | `Enhancer.*` | Sub-octave divider (envelope following), 3-band harmonic exciter, Air Regen (bandwidth extension). |
 | `MotionStage.*` | 4-band drift/spread/lean/level, per-band on/off, crossfades neutral <-> active, pure-delay neutral path. |

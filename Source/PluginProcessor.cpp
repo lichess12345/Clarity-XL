@@ -96,7 +96,7 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     // global band-filter character (Motion + Shaper)
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xMode, 1 }, "Band Filter",
                  StringArray { "Min Phase", "Analog", "Mixed", "Linear Phase" }, 2));
-    add (ParamID::xMixHz, "Mixed Split", { 60.0f, 400.0f, 1.0f, 0.5f }, 140.0f, hz);
+    add (ParamID::xMixHz, "Mixed Split", { 60.0f, 400.0f, 1.0f, 0.5f }, 250.0f, hz);   // 1.0.0: 140 -> 250 Hz so the default 150 Hz crossover is min phase
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xSlope, 1 }, "Linear Slope",
                  StringArray { "12 dB/oct", "24 dB/oct", "48 dB/oct" }, 1));
     add (ParamID::motionRate, "Motion Rate", { 0.05f, 3.0f, 0.01f, 0.5f }, 0.4f,
@@ -709,7 +709,13 @@ void ClarityAudioProcessor::setCurrentProgram (int index)
 // ---------------------------------------------------------------- user presets
 juce::File ClarityAudioProcessor::userPresetDir()
 {
-    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Clarity-XL Presets");
+    const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    const auto dir = docs.getChildFile ("EasyAudio Presets");
+    // 1.0.0 rename (formerly Clarity-XL): copy the old user presets once; the old folder stays untouched
+    const auto legacy = docs.getChildFile ("Clarity-XL Presets");
+    if (! dir.isDirectory() && legacy.isDirectory())
+        legacy.copyDirectoryTo (dir);
+    return dir;
 }
 
 juce::StringArray ClarityAudioProcessor::userPresetNames() const

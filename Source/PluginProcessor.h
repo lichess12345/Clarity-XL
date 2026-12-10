@@ -109,7 +109,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Clarity-XL"; }
+    const juce::String getName() const override { return "EasyAudio"; }
     bool acceptsMidi() const override  { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -174,7 +174,8 @@ public:
 
     static const std::vector<Preset>& presets();
 
-    // user presets: one XML file per preset in Documents/Clarity-XL Presets (shared by all hosts)
+    // user presets: one XML file per preset in Documents/EasyAudio Presets (shared by all hosts;
+    // presets from the old "Clarity-XL Presets" folder are copied over once, the old folder is kept)
     static juce::File userPresetDir();
     juce::StringArray userPresetNames() const;
     bool saveUserPreset (const juce::String& name);

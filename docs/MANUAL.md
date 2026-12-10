@@ -1,12 +1,12 @@
 ---
-title: "Clarity-XL User Manual"
+title: "EasyAudio User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.5.9"
+version: "1.0.0"
 ---
 
 # 1. Overview
 
-Clarity-XL is a free, open-source (AGPL-3.0) audio plugin for **VST3 and CLAP** on Windows, macOS and Linux, plus a
+EasyAudio (formerly **Clarity-XL**, renamed in version 1.0.0) is a free, open-source (AGPL-3.0) audio plugin for **VST3 and CLAP** on Windows, macOS and Linux, plus a
 standalone app. It is made for music that came out of AI generators (Suno, Udio, ...) or through lossy codecs (MP3,
 low-bitrate streams), and it does four jobs:
 
@@ -32,15 +32,19 @@ manual.
 | Linux | `~/.vst3` | `~/.clap` |
 
 - **macOS:** the builds are not notarised. After copying run `xattr -cr` on the `.vst3`, `.clap` and `.app`.
-- **Updating:** replace the old `Clarity-XL.vst3` / `Clarity-XL.clap`. Projects and presets keep working: parameter
+- **Updating:** replace the old `EasyAudio.vst3` / `EasyAudio.clap`. Projects and presets keep working: parameter
   IDs never change, older settings are converted automatically.
+- **Coming from Clarity-XL (1.5.x)?** EasyAudio is the same plugin under a new name and keeps the plugin IDs, so your
+  projects open with EasyAudio. Remove (or rename) the old `Clarity-XL.vst3` / `Clarity-XL.clap` so the host does not
+  see two plugins with the same ID. Your own presets are copied once from `Documents/Clarity-XL Presets` to
+  `Documents/EasyAudio Presets`; the old folder is left as it is.
 - **VST3 or CLAP?** Both sound identical (verified with a null/curve test). Use CLAP in hosts with native CLAP
   support (e.g. Bitwig, REAPER); a project that already uses the VST3 will not switch by itself.
 - Rescan plugins in your DAW after installing.
 
 # 3. Quick start
 
-1. Insert Clarity-XL on the master bus or on a stem. The **Default** preset cleans gently (CLEAN on, Strength 100 %).
+1. Insert EasyAudio on the master bus or on a stem. The **Default** preset cleans gently (CLEAN on, Strength 100 %).
 2. Press **Delta** (right panel) to hear *only what is removed*. You should hear hiss, shimmer and ringing - not the
    music. If you hear vocals or instruments, lower **Strength** or raise **Mask Knee**.
 3. Release Delta, then pick a preset with the `<` `>` buttons or the preset menu.
@@ -220,7 +224,7 @@ The detailed view of the same three band shapers plus the output clipper:
 - `<` `>` step through presets; the name opens the preset menu.
 - Factory presets: Default, AI Vocal Shimmer, Full Mix Gentle, Stem Cleanup, Codec Fix (MP3), Resonance Tamer,
   Restore Lost (Suno Master), Analog Motion (Mix Bus), Wide & Alive (Stems), AI Snap Fix (De-Click).
-- **SAVE** stores your own preset as a `.clxpreset` file in `Documents/Clarity-XL Presets` - shared by every DAW
+- **SAVE** stores your own preset as a `.clxpreset` file in `Documents/EasyAudio Presets` - shared by every DAW
   and by VST3 and CLAP.
 - A preset does not change Bypass, LIVE or the section on/off switches.
 
@@ -233,7 +237,8 @@ The detailed view of the same three band shapers plus the output clipper:
   bandwidth: 2x at 44.1/48 kHz, off from 88.2 kHz) and **HQ** (about 88 kHz: 4x at 48 kHz, 2x at 96 kHz).
   RENDER is used automatically when your DAW bounces offline.
 - **BAND FILTER** (MOTION / SHAPER crossovers): **Min Phase** (LR24), **Analog** (LR12), **Mixed** (minimum phase
-  below MIXED SPLIT, linear phase above), **Linear Phase** (with LIN. SLOPE).
+  below MIXED SPLIT, linear phase above; default split 250 Hz, so the default 150 Hz crossover is minimum phase and
+  the bass band does not pre-ring - before 1.0.0 the default was 140 Hz, which left every crossover linear phase), **Linear Phase** (with LIN. SLOPE).
 
 # 13. Tips and troubleshooting
 
@@ -251,7 +256,7 @@ The detailed view of the same three band shapers plus the output clipper:
 - Compressor core from **mmCompressor** (same author, AGPL-3.0). CLAP via **clap-juce-extensions** (MIT).
 - Ideas and algorithms are credited in the README and `docs/ARCHITECTURE.md` (HPSS, Johnston masking model,
   Giannoulis/Massberg/Reiss auto attack, asymmetric STFT windows, ADAA).
-- All product names mentioned in the documentation are trademarks of their owners; Clarity-XL is not affiliated
+- All product names mentioned in the documentation are trademarks of their owners; EasyAudio is not affiliated
   with them and contains none of their code.
 - License: **AGPL-3.0**. Source code: `https://github.com/lichess12345/Clarity-XL`.
 

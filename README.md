@@ -1,12 +1,12 @@
-# Clarity-XL
+# EasyAudio (formerly Clarity-XL)
 
-**Open-source restoration / mastering VST3 for AI-generated and codec-damaged audio** (Suno, Udio, MP3, low-bitrate streams).
+**Open-source restoration / mastering plugin (VST3 + CLAP) for AI-generated and codec-damaged audio** (Suno, Udio, MP3, low-bitrate streams).
 Removes the "watery" shimmer and resonances, restores what got lost (sub, harmonics, air), adds analog-style motion,
 a tri-band waveshaper/clipper and Utility-style stereo tools with a linear-phase Mid/Side EQ.
 
-**User manual (PDF): [docs/Clarity-XL-Manual.pdf](docs/Clarity-XL-Manual.pdf)** - also in every release zip (`Manual/`, with all screenshots). Source: [docs/MANUAL.md](docs/MANUAL.md), all parameters: [docs/PARAMETERS.md](docs/PARAMETERS.md).
+**User manual (PDF): [docs/EasyAudio-Manual.pdf](docs/EasyAudio-Manual.pdf)** - also in every release zip (`Manual/`, with all screenshots). Source: [docs/MANUAL.md](docs/MANUAL.md), all parameters: [docs/PARAMETERS.md](docs/PARAMETERS.md).
 
-Built with JUCE 8 (C++17), CMake. Windows VST3 + Standalone (Linux builds for tests).
+Built with JUCE 8 (C++17), CMake. VST3 + CLAP + Standalone for Windows, macOS and Linux. Latency 156.8 ms (LIVE mode 15.9 ms) at 48 kHz.
 
 > Made by a musician together with an AI coding agent. Published so that other humans **and agents** don't have to
 > reinvent the wheel: every DSP block is self-contained, documented and covered by offline tests.
@@ -23,7 +23,7 @@ Built with JUCE 8 (C++17), CMake. Windows VST3 + Standalone (Linux builds for te
 | **MOTION** | 4 bands, each switchable: slow random allpass/gain drift independently per channel (analog "breathing"), spread, lean, level. Inspired by the idea behind Lacuna-style stereo animators. |
 | **SHAPER** | Hub with two pages (1.5). **MATRIX** - one column per band (Low/Mid/High), modelled on the Panomatrix idea: **STEREO** (mid / side) and **HITS/TAILS** (onsets / what rings on) decide *where* the band's processing acts (only the delta processed - dry is weighted, the dry band is never touched); **DYNAMICS** = the compressor core of [mmCompressor](https://github.com/lichess12345/mmCompressor) (6 detector models, **Down / Up / Dual**, soft knee, ratio, threshold, attack, release, gain-change meter) plus a per-band **transient shaper** (PUNCH / TAIL); **HARMONICS odd / even / both** + **SATURATION** drive; band **OUTPUT**. **SAT / CLIP** - the detailed per-band shaper: Soft/Hard clip, Tanh, Sine/Tri fold, Linear; drive, ceiling, **odd / even / both**, **2nd and 3rd harmonic generators** (level independent Chebyshev), mix, output. Anti-aliasing = oversampling (FIR half-band, max quality) **plus 2nd-order ADAA on the nonlinear residual** (the clean part passes without any high-frequency loss). DC created by asymmetry is removed from the *difference signal only*. **Output clipper** on the band sum (soft/hard, ceiling, optional look-ahead 0-5 ms with an automatic suggestion from measured peak rise time). |
 | **ANALYZER** | SPAN-style analyzer (Blackman-Harris, 4k-32k FFT, fractional-octave smoothing, slope, averaging, max hold, hover readout with note names), **Mid + Side in two colours**. Utility-style **stereo section**: Mono, Bass Mono (20-300 Hz, 12/24/48 dB/oct) with Audition, Width 0-400 %, Balance, Mid/Side volume and a **linear-phase Mid/Side EQ** (per channel: high pass - bell - low pass, each band click-to-toggle, drag on the spectrum). Whole section switchable. |
-| **Global** | Band filters for Motion + Shaper: **Min Phase** (LR24), **Analog** (LR12), **Mixed** (min phase below an adjustable split, linear phase above), **Linear Phase** (LR-shaped FIR, selectable slope). Oversampling live/render **Off / Mid / HQ** (1.5): the factor follows the project sample rate - Mid = 2x at 44.1/48 kHz and off from 88.2 kHz, HQ = 4x at 44.1/48 kHz, 2x at 88.2/96 kHz, off at 176.4/192 kHz; render is used automatically when the host bounces offline. Auto gain (output follows input level), volume in/out with gang link, bit-exact latency-compensated bypass, automatic DC removal, resizable UI, 9 factory presets plus **your own presets** (SAVE button / preset menu, stored as `.clxpreset` XML in `Documents/Clarity-XL Presets`, shared by every DAW). |
+| **Global** | Band filters for Motion + Shaper: **Min Phase** (LR24), **Analog** (LR12), **Mixed** (min phase below an adjustable split, linear phase above), **Linear Phase** (LR-shaped FIR, selectable slope). Oversampling live/render **Off / Mid / HQ** (1.5): the factor follows the project sample rate - Mid = 2x at 44.1/48 kHz and off from 88.2 kHz, HQ = 4x at 44.1/48 kHz, 2x at 88.2/96 kHz, off at 176.4/192 kHz; render is used automatically when the host bounces offline. Auto gain (output follows input level), volume in/out with gang link, bit-exact latency-compensated bypass, automatic DC removal, resizable UI, 9 factory presets plus **your own presets** (SAVE button / preset menu, stored as `.clxpreset` XML in `Documents/EasyAudio Presets`, shared by every DAW). |
 
 Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase filters + the 4096 STFT); the host compensates it.
 
@@ -37,6 +37,8 @@ Constant latency in every setting (≈ 200 ms at 48 kHz, mostly linear-phase fil
 
 **De-Click** (right panel since 1.5.2; new in 1.4.0, off by default, constant latency ≈ 8 ms):
 a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band bursts that rise far above the level just before them and fall back. Only that burst's high band is lowered (0.5 ms ramps); bass, mids, hi-hats and sibilants stay bit-exact. A candidate waits 2.5 ms: if the band below 2.5 kHz rises too, it is a real (broadband) transient such as a kick or rimshot and is left alone. Amount, Sensitivity, click counter. Factory preset **AI Snap Fix (De-Click)**.
+
+**What's new in 1.0.0 - new name EasyAudio:** Clarity-XL is now **EasyAudio** (the old name was too close to an existing audio trademark). Same plugin: plugin/manufacturer codes, CLAP ID, parameters and the `.clxpreset` format are unchanged, so projects made with Clarity-XL open with EasyAudio - remove the old `Clarity-XL.vst3` / `.clap` after installing. User presets are copied once from `Documents/Clarity-XL Presets` to `Documents/EasyAudio Presets` (the old folder is kept). Versions restart at 1.0.0, release tags are `easyaudio-vX.Y.Z` (the old `v1.x` tags belong to Clarity-XL). Fix: the default **Mixed Split** is now 250 Hz (was 140 Hz) - with the default 150 Hz crossover the "Mixed" filter mode used no minimum-phase crossover at all, so the bass band pre-rang by about 7 ms; now it does not. Projects keep their saved split.
 
 **What's new in 1.5.9:** the OUT CLIP ceiling is now a **true-peak** ceiling at the very end: ITU-R BS.1770 style 4x detection and a smooth 1 ms look-ahead gain instead of the 1.5.8 hard clamp (Source/TruePeakGuard.*). 5 kHz pushed 6 dB over the ceiling: distortion + aliasing -56.4 dB (clamp: -23.7 dB), true peak -6.04 dBTP for a -6 dB ceiling (clamp: -5.48 dBTP). Latency +1.2 ms (constant; 156.8 ms, LIVE 15.9 ms at 48 kHz). Tests in `--proctest`.
 
@@ -78,8 +80,8 @@ a linear-phase 2.5 kHz split, per-channel detection of short (<= 3 ms) high-band
 1. Download / clone this repo.
 2. Double-click **`Build-Windows.bat`** (asks for admin rights once).
    It installs VS 2022 Build Tools + CMake via winget if missing, clones JUCE 8.0.4, builds gently (2 compiler processes),
-   closes Bitwig (to release the old DLL — save your project first!) and installs to `C:\Program Files\Common Files\VST3\Clarity-XL.vst3`.
-   Log: `Documents\clarity-build-log.txt`.
+   closes Bitwig (to release the old DLL — save your project first!) and installs to `C:\Program Files\Common Files\VST3\EasyAudio.vst3`.
+   Log: `Documents\easyaudio-build-log.txt`.
 
 ### Manual (any OS)
 ```bash

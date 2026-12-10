@@ -30,7 +30,7 @@ struct BandMotion
 struct FilterCfg
 {
     XoverMode mode = XoverMode::Mixed;
-    float mixHz = 140.0f;
+    float mixHz = 250.0f;
     int slope = 4;
 };
 
