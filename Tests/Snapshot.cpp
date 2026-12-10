@@ -311,6 +311,27 @@ int main (int argc, char** argv)
             }
         return 0;
     }
+    if (argc > 2 && juce::String (argv[1]) == "--dump")   // raw float output of 6 s of test audio (bit-exact comparisons between builds)
+    {
+        ClarityAudioProcessor proc; const double sr = 48000; const int bs = 480;
+        proc.setPlayConfigDetails (2, 2, sr, bs); proc.prepareToPlay (sr, bs);
+        if (argc > 3) proc.setCurrentProgram (juce::String (argv[3]).getIntValue());
+        juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; std::mt19937 rng (5); std::normal_distribution<float> nd (0, 1);
+        juce::FileOutputStream os (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2])); os.setPosition (0); os.truncate();
+        for (int b = 0; b < (int) (6 * sr / bs); ++b)
+        {
+            for (int i = 0; i < bs; ++i)
+            {
+                const double t = (double) (b * bs + i) / sr;
+                const float tone = 0.15f * (float) std::sin (2 * M_PI * 220 * t) + 0.05f * (float) std::sin (2 * M_PI * 3150 * t);
+                buf.setSample (0, i, tone + 0.03f * nd (rng) * (float) (0.5 + 0.5 * std::sin (2 * M_PI * 7 * t)));
+                buf.setSample (1, i, tone + 0.03f * nd (rng));
+            }
+            proc.processBlock (buf, midi);
+            for (int c = 0; c < 2; ++c) os.write (buf.getReadPointer (c), (size_t) bs * sizeof (float));
+        }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--bench")
     {
         ClarityAudioProcessor proc; const double sr = 48000; const int bs = 256;
