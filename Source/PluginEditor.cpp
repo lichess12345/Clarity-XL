@@ -409,6 +409,14 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
         }
     }
     deltaBtn.setTooltip ("Delta: hear only what EasyAudio removes. Switches Bypass off.");
+    // 1.0.2: level-matched A/B
+    matchBtn.setComponentID ("match");
+    matchBtn.setClickingTogglesState (true);
+    addAndMakeVisible (matchBtn);
+    matchAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, ParamID::abMatch, matchBtn);
+    matchBtn.setTooltip ("A/B Match: Bypass plays the original at the same loudness as the processed sound (BS.1770 short-term, "
+                         "+-12 dB), so you compare the sound and not the volume. The offset is measured while you listen to "
+                         "the processed sound and held while Bypass is on. Off = plain bypass.");
 
     setupKnob (strength, ParamID::strength, "Strength");
     setupKnob (detail, ParamID::detail, "Detail");
@@ -601,6 +609,14 @@ void ClarityMainView::timerCallback()
     const int air = (int) proc.apvts.getRawParameterValue (ParamID::airBandHz)->load(),
               sub = (int) proc.apvts.getRawParameterValue (ParamID::subNote)->load();
     if (air != shownAirIdx || sub != shownSubNote || sec1 != lastStates[1]) { shownAirIdx = air; shownSubNote = sub; repaint (enhanceArea); }
+    // 1.0.2: applied A/B match offset (only while Bypass + MATCH are on)
+    juce::String ab;
+    if (proc.apvts.getRawParameterValue (ParamID::bypass)->load() > 0.5f && proc.apvts.getRawParameterValue (ParamID::abMatch)->load() > 0.5f)
+    {
+        const float d = proc.abAppliedDb();
+        ab = "A/B " + juce::String (d >= 0.0f ? "+" : "") + juce::String (d, 1) + " dB";
+    }
+    if (ab != abText) { abText = ab; repaint (abTextArea); }
 }
 
 static void setGroupEnabled (std::initializer_list<juce::Component*> comps, bool on)
@@ -701,6 +717,14 @@ void ClarityMainView::paint (juce::Graphics& g)
         g.drawHorizontalLine (y + 7, rp.getX() + 14 + juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 8, rp.getRight() - 14);
     };
     section ("MONITOR", 60);
+    if (abText.isNotEmpty())   // 1.0.2: applied A/B match offset, right end of the MONITOR header
+    {
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        const int tw = juce::roundToInt (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), abText)) + 12;
+        auto r = abTextArea.withLeft (abTextArea.getRight() - tw);
+        g.setColour (panel); g.fillRect (r);
+        g.setColour (accent); g.drawText (abText, r, juce::Justification::right);
+    }
     section ("TUNE", 150);
     section ("ADVANCED", 350);
     section ("VOLUME", 662);   // 1.5.2: DE-CLICK (own component) sits between ADVANCED and VOLUME
@@ -765,8 +789,13 @@ void ClarityMainView::resized()
     presetBtn.setBounds (pb.reduced (4, 0));
 
     const int x0 = right.getX() + 14, w = right.getWidth() - 28;
-    bypassBtn.setBounds (x0, 80, w / 2 - 4, 30);
-    deltaBtn.setBounds  (x0 + w / 2 + 4, 80, w / 2 - 4, 30);
+    {   // 1.0.2: Bypass | Delta | MATCH
+        const int bw = (w - 2 * 6) * 36 / 100, mw = w - 2 * (bw + 6);
+        bypassBtn.setBounds (x0, 80, bw, 30);
+        deltaBtn.setBounds  (x0 + bw + 6, 80, bw, 30);
+        matchBtn.setBounds  (x0 + 2 * (bw + 6), 80, mw, 30);
+        abTextArea = { x0 + w / 2, 60, w - w / 2, 14 };
+    }
     {
         juce::TextButton* tg[4] = { &cleanTgl, &enhanceTgl, &motionTgl, &satTgl };
         const int tw = (w - 3 * 6) / 4;

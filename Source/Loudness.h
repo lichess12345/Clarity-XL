@@ -15,7 +15,8 @@ namespace clarity
 class LoudnessMeter
 {
 public:
-    void prepare (double sampleRate, int numChannels);
+    // shortTermOnly (1.0.2, A/B match): skips the true peak and the integrated histogram (cheaper)
+    void prepare (double sampleRate, int numChannels, bool shortTermOnly = false);
     // L may not be null; R may be null (mono). Counts each channel with weight 1.
     void process (const float* L, const float* R, int n) noexcept;
     void requestReset() noexcept { resetRequested.store (true); }
@@ -50,6 +51,7 @@ private:
     double hopSum = 0.0;                            // sum of K-weighted squares (all channels) in this 100 ms hop
     std::array<double, 30> hops {};                 // last 3 s of 100 ms sums
     int hopCount = 0;
+    bool stOnly = false;
 
     // integrated: histogram of 400 ms block loudness, 0.05 dB bins from -70 LUFS
     static constexpr int histBins = 1700;

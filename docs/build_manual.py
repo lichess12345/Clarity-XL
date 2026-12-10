@@ -10,7 +10,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent
 
 GROUPS = [  # (title, id regex) - first match wins
-    ("Monitor and global", r"^(bypass|delta|liveMode|resolution|osLive|osRender|input|output|ioLink|autoGain|cleanOn|enhanceOn|motionOn|satOn)$"),
+    ("Monitor and global", r"^(bypass|delta|abMatch|liveMode|resolution|osLive|osRender|input|output|ioLink|autoGain|cleanOn|enhanceOn|motionOn|satOn)$"),
     ("CLEAN", r"^(strength|detail|attack|release|bright|harmonic|percussive|knee|transient|resDepth|resSelectivity|resThreshold|range|mix|cleanMasking|node\d.*)$"),
     ("DE-CLICK", r"^declick"),
     ("RESYNTHESIS", r"^(sub|subNote|lowHarm|midHarm|highHarm|air|airBand.*)$"),

@@ -70,6 +70,8 @@ namespace ParamID
     inline constexpr const char* tsOn        = "tsOn";
     inline constexpr const char* tsAttack    = "tsAttack";
     inline constexpr const char* tsSustain   = "tsSustain";
+    // added in EasyAudio 1.0.2: level-matched A/B (bypass follows the loudness of the processed output), default off
+    inline constexpr const char* abMatch    = "abMatch";
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut
@@ -161,6 +163,11 @@ public:
     int declickCount() const noexcept { return transStage.clicksFound(); }
     int transientLatency() const noexcept { return transStage.getLatencySamples(); }
     float autoGainDb() const noexcept { return agShownDb.load(); }
+    // 1.0.2 A/B match: gain (dB) applied to the bypassed signal right now (0 when not matching),
+    // and the measured offset (processed minus dry loudness) that Bypass + MATCH will use
+    float abAppliedDb() const noexcept { return abShownDb.load(); }
+    float abOffsetDb() const noexcept { return abOffsetShown.load(); }
+    static constexpr float abMaxDb = 12.0f, abGateLufs = -60.0f;
     clarity::CharacterChain& getChain() noexcept { return chain; }
     float suggestedLookMs() const noexcept { return chain.getSuggestedLookMs(); }
     float takeShaperDynDb (int band) noexcept { return chain.takeShaperDynDb (band); }
@@ -196,6 +203,15 @@ private:
     // auto gain (output level follows the input level) + output DC removal
     double agRef = 0.0, agOut = 0.0; long long agCount = 0; float agGain = 1.0f; std::atomic<float> agShownDb { 0.0f };
     std::array<float, 2> dcX {}, dcY {};
+    // 1.0.2 A/B match: short-term loudness (3 s, BS.1770) of the latency-aligned dry and of the processed output.
+    // The dry is measured all the time; the processed output only while it is really heard (not bypass, not delta),
+    // and the offset is only taken once its 3 s window holds processed audio only. Bypass holds the last offset.
+    clarity::LoudnessMeter abDryLoud, abWetLoud;
+    float abOffset = 0.0f;                     // dB, processed minus dry (held while bypassed)
+    float abGain = 1.0f;                       // smoothed linear gain on the bypassed signal (exactly 1 when idle)
+    long long abWetRun = 0;                    // samples the processed output has been heard without a break
+    std::atomic<float> abShownDb { 0.0f }, abOffsetShown { 0.0f };
+    void applyAbMatch (juce::AudioBuffer<float>&, int nch, int n, bool bypass, bool wet);
     clarity::StereoTools stereo;               // Utility-style stereo + Mid/Side EQ + air band (linear phase)
     clarity::TransientStage transStage;        // 1.4.0: de-click + transient shaper (after CLEAN, constant latency)
     // CLEAN switched back on: engines restart, dry until filled, then a short crossfade

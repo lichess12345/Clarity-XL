@@ -361,8 +361,10 @@ private:
     void askSavePreset();
     juce::String shownPresetName;
     juce::TextButton presetBtn;
-    juce::TextButton bypassBtn { "Bypass" }, deltaBtn { "Delta" }, liveBtn { "LIVE" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, deltaAtt, liveAtt;
+    juce::TextButton bypassBtn { "Bypass" }, deltaBtn { "Delta" }, liveBtn { "LIVE" }, matchBtn { "MATCH" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, deltaAtt, liveAtt, matchAtt;
+    juce::String abText;                       // 1.0.2: "A/B +1.8 dB" in the MONITOR header while matching is active
+    juce::Rectangle<int> abTextArea;
     juce::TextButton cleanTgl { "CLEAN" }, enhanceTgl { "RESYNTH" }, motionTgl { "MOTION" }, satTgl { "SHAPER" };
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 4> blockAtt;
     void updateSectionStates();

@@ -18,8 +18,9 @@ static double besselI0 (double x)
     return sum;
 }
 
-void LoudnessMeter::prepare (double sampleRate, int numChannels)
+void LoudnessMeter::prepare (double sampleRate, int numChannels, bool shortTermOnly)
 {
+    stOnly = shortTermOnly;
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
     nch = std::clamp (numChannels, 1, 2);
     hopLen = std::max (1, (int) std::lround (sr * 0.1));
@@ -105,7 +106,7 @@ void LoudnessMeter::endOfHop() noexcept
     hopSum = 0.0;
     ++hopCount;
 
-    if (hopCount >= 4)
+    if (hopCount >= 4 && ! stOnly)
     {
         const double ms4 = (hops[0] + hops[1] + hops[2] + hops[3]) * 0.25;
         const double l = energyToLufs (ms4);
@@ -147,12 +148,12 @@ void LoudnessMeter::process (const float* L, const float* R, int n) noexcept
     {
         const double l = kw[0][1].run (kw[0][0].run ((double) L[i]));
         double sum = l * l;
-        blockPeak = std::max (blockPeak, truePeakSample (0, L[i]));
+        if (! stOnly) blockPeak = std::max (blockPeak, truePeakSample (0, L[i]));
         if (stereo)
         {
             const double r = kw[1][1].run (kw[1][0].run ((double) R[i]));
             sum += r * r;
-            blockPeak = std::max (blockPeak, truePeakSample (1, R[i]));
+            if (! stOnly) blockPeak = std::max (blockPeak, truePeakSample (1, R[i]));
         }
         hopSum += sum;
         if (++hopPos >= hopLen) { hopPos = 0; endOfHop(); }

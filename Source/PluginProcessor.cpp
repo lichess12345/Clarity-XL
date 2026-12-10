@@ -210,6 +210,8 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
     for (int b = 0; b < 3; ++b)
         add (ParamID::sp (b, "DynFloor"), String (sName[b]) + " Upward Floor", { -90.0f, -20.0f, 0.1f }, -60.0f,
              [] (float v, int) { return String (v, 0) + " dB"; });
+    // appended (EasyAudio 1.0.2): level-matched A/B. Off by default: bypass stays bit-exact.
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::abMatch, 1 }, "A/B Match", false));
     return { p.begin(), p.end() };
 }
 
@@ -260,6 +262,8 @@ void ClarityAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     transStage.prepare (sampleRate, nch);
     const int transLat = transStage.getLatencySamples();
     inLoud.prepare (sampleRate, nch); outLoud.prepare (sampleRate, nch);
+    abDryLoud.prepare (sampleRate, nch, true); abWetLoud.prepare (sampleRate, nch, true);
+    abWetRun = 0;   // abOffset / abGain are kept (LIVE re-prepare): the offset is still valid
     tpGuard.prepare (sampleRate, nch);   // 1.5.9: constant latency (~1.2 ms) even while OUT CLIP is off
     const int guardLat = tpGuard.getLatencySamples();
     dryTotal.prepare (nch, lat + transLat + chain.getLatencySamples() + stereoLat);   // bypass then runs through tpGuard (pure delay)
@@ -465,6 +469,9 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     if (ep.bypass)                                 // global bypass: bit-exact, latency-matched dry
         for (int c = 0; c < nch; ++c) buffer.copyFrom (c, 0, dryTotalBuf, c, 0, n);
+    abDryLoud.process (dryTotalBuf.getReadPointer (0), nch > 1 ? dryTotalBuf.getReadPointer (1) : nullptr, n);
+    if (ep.bypass)
+        applyAbMatch (buffer, nch, n, true, false);   // 1.0.2: level-matched A/B (no-op while MATCH is off)
     else
     {
         if (wet) removeDc (buffer, nch, n);
@@ -474,6 +481,7 @@ void ClarityAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         agShownDb.store (juce::Decibels::gainToDecibels (agGain));
         if (std::abs (ep.outputDb) > 0.001f)
             buffer.applyGain (0, n, juce::Decibels::decibelsToGain (ep.outputDb));
+        applyAbMatch (buffer, nch, n, false, wet);     // measures the processed output, leaves it unchanged
     }
     // 1.5.9: OUT CLIP ceiling as a true-peak guard at the very end (BS.1770 4x detection, smooth look-ahead gain).
     // Stereo, Auto Gain and Volume Out come after the SHAPER's oversampled clipper and could push the output up to
@@ -553,6 +561,45 @@ void ClarityAudioProcessor::removeDc (juce::AudioBuffer<float>& buffer, int nch,
         for (int i = 0; i < n; ++i) { const float y = d[i] - x1 + a * y1; x1 = d[i]; y1 = y; d[i] = y; }
         dcX[(size_t) c] = x1; dcY[(size_t) c] = y1;
     }
+}
+
+void ClarityAudioProcessor::applyAbMatch (juce::AudioBuffer<float>& buffer, int nch, int n, bool bypass, bool wet)
+{
+    // 1.0.2 level-matched A/B: the bypassed (latency-aligned dry) signal gets the loudness of the processed output,
+    // so a bypass comparison is not won by "louder". Processed and dry loudness: BS.1770 short-term (3 s).
+    // The level is measured before the OUT CLIP guard (pure delay in bypass, ~1.2 ms: irrelevant for a 3 s window).
+    if (wet)
+    {
+        abWetLoud.process (buffer.getReadPointer (0), nch > 1 ? buffer.getReadPointer (1) : nullptr, n);
+        abWetRun += n;
+        // only once the 3 s window holds processed audio only (after bypass / delta / start), and not on near-silence
+        const float wl = abWetLoud.shortTerm(), dl = abDryLoud.shortTerm();
+        if (abWetRun > (long long) (3.2 * getSampleRate()) && wl > abGateLufs && dl > abGateLufs)
+            abOffset = juce::jlimit (-abMaxDb, abMaxDb, wl - dl);
+    }
+    else
+        abWetRun = 0;
+    abOffsetShown.store (abOffset);
+
+    const bool match = apvts.getRawParameterValue (ParamID::abMatch)->load() > 0.5f;
+    const float target = match ? juce::Decibels::decibelsToGain (abOffset) : 1.0f;
+    if (! bypass)
+    {
+        // not heard: follow the target at once, so engaging Bypass starts at the matched level (no gain glide)
+        abGain = target;
+        abShownDb.store (0.0f);
+        return;
+    }
+    if (abGain == 1.0f && target == 1.0f) { abShownDb.store (0.0f); return; }   // MATCH off: bit-exact bypass
+    // smooth glide (one pole, ~60 ms) when MATCH is switched while bypassed: no zipper noise, no click
+    const float k = 1.0f - std::exp (-1.0f / (0.060f * (float) getSampleRate()));
+    for (int i = 0; i < n; ++i)
+    {
+        abGain += k * (target - abGain);
+        for (int c = 0; c < nch; ++c) buffer.getWritePointer (c)[i] *= abGain;
+    }
+    if (std::abs (abGain - target) < 1.0e-5f) abGain = target;   // lands exactly on 1.0 when MATCH goes off
+    abShownDb.store (match ? juce::Decibels::gainToDecibels (abGain) : 0.0f);
 }
 
 void ClarityAudioProcessor::applyAutoGain (juce::AudioBuffer<float>& buffer, int nch, int n, float inDb)
@@ -696,7 +743,7 @@ void ClarityAudioProcessor::setCurrentProgram (int index)
     // start from defaults, then apply the preset; section switches and user preferences are kept
     static const juce::StringArray keep { ParamID::bypass, ParamID::cleanOn, ParamID::enhanceOn, ParamID::motionOn,
                                           ParamID::satOn, ParamID::stereoOn, ParamID::ioLink, ParamID::autoGain,
-                                          ParamID::liveMode };   // LIVE is a working mode, not part of a sound
+                                          ParamID::liveMode, ParamID::abMatch };   // LIVE / A/B MATCH are working modes, not part of a sound
     for (auto* prm : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             if (! keep.contains (rp->getParameterID()))
@@ -755,9 +802,11 @@ bool ClarityAudioProcessor::loadUserPreset (const juce::String& name)
     // keep the window size and the global bypass of the running instance
     if (apvts.state.hasProperty ("uiWidth")) tree.setProperty ("uiWidth", apvts.state.getProperty ("uiWidth"), nullptr);
     const float byp = apvts.getRawParameterValue (ParamID::bypass)->load();
+    const float abm = apvts.getRawParameterValue (ParamID::abMatch)->load();
     migrateState (tree);
     apvts.replaceState (tree);
     if (auto* b = apvts.getParameter (ParamID::bypass)) b->setValueNotifyingHost (byp);
+    if (auto* m = apvts.getParameter (ParamID::abMatch)) m->setValueNotifyingHost (abm);   // 1.0.2: a monitoring mode
     currentUserPreset = safePresetName (name);
     return true;
 }

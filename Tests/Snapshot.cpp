@@ -76,6 +76,85 @@ static int procTest()
     }
     run ([&] (auto& p) { setP (p, ParamID::bypass, 1); }, 1000, o, lat);
     double e = errVsDelayed (o, lat, 1000); std::printf ("bypass: latency %d samples (%.1f ms), max err %.2e %s\n", lat, lat / sr * 1000, e, e < 1e-6 ? "OK" : "FAIL"); fails += e < 1e-6 ? 0 : 1;
+    {   // 1.0.2 level-matched A/B (Bypass + MATCH): default off = bit-exact, matched loudness, no clicks
+        auto signal = [&] (long long i, int ch) {   // deterministic "music": 2 tones + noise, stereo
+            uint32_t h = (uint32_t) (i * 2654435761u) ^ (uint32_t) (ch * 0x9E3779B9u); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+            const double nz = ((double) (h & 0xffff) / 65535.0 - 0.5) * 0.12;
+            return (float) (0.15 * std::sin (2 * M_PI * 220 * i / sr) + 0.08 * std::sin (2 * M_PI * 1500 * i / sr + ch) + nz); };
+        struct Step { int block; const char* id; float v; };
+        // runs blocks of the test signal, changing parameters at given blocks; returns L, R and the input
+        int guardLat = 0;
+        auto runSeq = [&] (std::function<void (ClarityAudioProcessor&)> setup, std::vector<Step> steps, int blocks,
+                           std::vector<float>& L, std::vector<float>& R, int& latency, bool sine = false, ClarityAudioProcessor** keep = nullptr) {
+            auto* proc = new ClarityAudioProcessor(); proc->setPlayConfigDetails (2, 2, sr, bs); proc->prepareToPlay (sr, bs); setup (*proc);
+            latency = proc->getLatencySamples(); juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; L.clear(); R.clear();
+            for (int b = 0; b < blocks; ++b) {
+                for (auto& st : steps) if (st.block == b) setP (*proc, st.id, st.v);
+                for (int i = 0; i < bs; ++i) { const long long t = (long long) b * bs + i;
+                    buf.setSample (0, i, sine ? (float) (0.25 * std::cos (2 * M_PI * 1000 * (double) (t + latency - guardLat) / sr)) : signal (t, 0));
+                    buf.setSample (1, i, sine ? (float) (0.25 * std::cos (2 * M_PI * 1000 * (double) (t + latency - guardLat) / sr)) : signal (t, 1)); }
+                proc->processBlock (buf, midi);
+                for (int i = 0; i < bs; ++i) { L.push_back (buf.getSample (0, i)); R.push_back (buf.getSample (1, i)); } }
+            if (keep) *keep = proc; else delete proc; };
+        auto lufs = [&] (const std::vector<float>& L, const std::vector<float>& R, size_t from) {   // BS.1770 short-term of 3 s
+            clarity::LoudnessMeter m; m.prepare (sr, 2); m.process (L.data() + from, R.data() + from, (int) (3 * sr)); return (double) m.shortTerm(); };
+        std::vector<float> L, R; int la = 0;
+        { clarity::TruePeakGuard g; g.prepare (sr, 2); guardLat = g.getLatencySamples(); }   // bypass switches before it
+        const int blk = (int) (sr / bs);   // blocks per second
+        // (a) MATCH defaults to off: after 5 s of louder processing, bypass is still bit-exact
+        bool defOff = false;
+        { ClarityAudioProcessor p; defOff = p.apvts.getRawParameterValue (ParamID::abMatch)->load() < 0.5f; }
+        runSeq ([&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::output, 6); }, { { 5 * blk, ParamID::bypass, 1 } }, 9 * blk, L, R, la);
+        double eA = 0;
+        for (size_t i = (size_t) (5 * blk * bs) + (size_t) la; i < L.size(); ++i)
+            eA = std::max ({ eA, (double) std::abs (L[i] - signal ((long long) i - la, 0)), (double) std::abs (R[i] - signal ((long long) i - la, 1)) });
+        std::printf ("A/B match (a) default %s, bypass after louder processing: max err %.1e (bit-exact) %s\n", defOff ? "off" : "ON", eA, defOff && eA == 0.0 ? "OK" : "FAIL");
+        fails += defOff && eA == 0.0 ? 0 : 1;
+        // (b) processing that changes the loudness by several dB: Bypass + MATCH within 0.5 LU of the processed output
+        struct Case { const char* name; std::function<void (ClarityAudioProcessor&)> f; };
+        const Case cases[] = {
+            { "Volume Out +6 dB", [&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::output, 6); } },
+            { "Volume Out -8 dB", [&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::output, -8); } },
+            { "Shaper mid drive 12 dB + Volume In +4", [&] (auto& p) { setP (p, ParamID::autoGain, 0); setP (p, ParamID::ioLink, 0); setP (p, ParamID::input, 4);
+                setP (p, ParamID::sp (1, "On").toRawUTF8(), 1); setP (p, ParamID::sp (1, "Drive").toRawUTF8(), 12); } },
+        };
+        for (auto& c : cases)
+        {
+            runSeq ([&] (auto& p) { c.f (p); setP (p, ParamID::abMatch, 1); }, { { 7 * blk, ParamID::bypass, 1 } }, 11 * blk, L, R, la);
+            const double wet = lufs (L, R, (size_t) (4 * blk * bs)), byp = lufs (L, R, (size_t) (8 * blk * bs));
+            runSeq ([&] (auto& p) { c.f (p); }, { { 7 * blk, ParamID::bypass, 1 } }, 11 * blk, L, R, la);
+            const double plain = lufs (L, R, (size_t) (8 * blk * bs));
+            const bool ok = std::abs (byp - wet) < 0.5 && std::abs (plain - wet) > 2.0;
+            std::printf ("A/B match (b) %-38s processed %.2f LUFS, bypass+match %.2f (diff %+.2f LU), plain bypass %.2f (diff %+.2f) %s\n",
+                         c.name, wet, byp, byp - wet, plain, plain - wet, ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
+        }
+        // (c) no clicks: 1 kHz cosine (phased so the switch points land on a peak at the output), Volume Out +6 dB (neutral otherwise). MATCH toggled while bypassed glides;
+        //     Bypass toggled with MATCH on lands on the same level (plain bypass jumps by 6 dB)
+        const double stepSine = 2 * std::sin (M_PI * 1000 / sr);   // max |x[n]-x[n-1]| per unit amplitude
+        auto maxStepRel = [&] (const std::vector<float>& v, size_t a, size_t b) {   // worst step relative to the local amplitude
+            double worst = 0; for (size_t i = a; i < b; ++i) { double pk = 1e-9; for (size_t k = i - 48; k <= i; ++k) pk = std::max (pk, (double) std::abs (v[k]));
+                worst = std::max (worst, std::abs (v[i] - v[i - 1]) / (pk * stepSine)); } return worst; };
+        auto neutral = [&] (ClarityAudioProcessor& p) { setP (p, ParamID::strength, 0); setP (p, ParamID::resDepth, 0); setP (p, ParamID::knee, 0);
+                                                        setP (p, ParamID::autoGain, 0); setP (p, ParamID::output, 6); };
+        runSeq (neutral, { { 5 * blk, ParamID::bypass, 1 }, { 6 * blk, ParamID::abMatch, 1 }, { 7 * blk, ParamID::abMatch, 0 }, { 8 * blk, ParamID::abMatch, 1 } },
+                9 * blk, L, R, la, true);
+        const double sMatch = maxStepRel (L, (size_t) (5 * blk * bs) + 100, L.size());
+        double lvlOn = 0; for (size_t i = (size_t) (7 * blk * bs) - 4800; i < (size_t) (7 * blk * bs); ++i) lvlOn = std::max (lvlOn, (double) std::abs (L[i]));
+        runSeq (neutral, { { 5 * blk, ParamID::abMatch, 1 }, { 6 * blk, ParamID::bypass, 1 }, { 7 * blk, ParamID::bypass, 0 } }, 8 * blk, L, R, la, true);
+        const size_t sw = (size_t) (6 * blk * bs + guardLat), sw2 = (size_t) (7 * blk * bs + guardLat);   // where the switch is heard
+        double jumpM = 0; for (size_t i = sw - 4; i < sw + 4; ++i) jumpM = std::max (jumpM, std::abs (L[i] - L[i - 1]) / (0.5 * stepSine));
+        for (size_t i = sw2 - 4; i < sw2 + 4; ++i) jumpM = std::max (jumpM, std::abs (L[i] - L[i - 1]) / (0.5 * stepSine));
+        runSeq (neutral, { { 6 * blk, ParamID::bypass, 1 } }, 7 * blk, L, R, la, true);
+        double jumpP = 0; for (size_t i = sw - 4; i < sw + 4; ++i) jumpP = std::max (jumpP, std::abs (L[i] - L[i - 1]) / (0.5 * stepSine));
+        const bool okC = sMatch < 1.05 && std::abs (20 * std::log10 (lvlOn / 0.25) - 6.0) < 0.3 && jumpM < 1.1 && jumpP > 2.0;
+        std::printf ("A/B match (c) MATCH toggled while bypassed: max step %.3f x sine slope (matched level %+.2f dB); Bypass toggled: "
+                     "max step %.3f x with MATCH, %.2f x plain %s\n", sMatch, 20 * std::log10 (lvlOn / 0.25), jumpM, jumpP, okC ? "OK" : "FAIL");
+        fails += okC ? 0 : 1;
+        // latency unchanged by MATCH
+        runSeq ([&] (auto& p) { setP (p, ParamID::abMatch, 1); }, {}, 1, L, R, la);
+        const int latM = la; runSeq ([] (auto&) {}, {}, 1, L, R, la);
+        std::printf ("A/B match: latency %d with MATCH = %d without %s\n", latM, la, latM == la ? "OK" : "FAIL"); fails += latM == la ? 0 : 1;
+    }
     for (int mode : { 0, 1 })
     {
         double worst = 0;

@@ -1,7 +1,7 @@
 ---
 title: "EasyAudio User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.0.1"
+version: "1.0.2"
 ---
 
 # 1. Overview
@@ -69,7 +69,8 @@ Input -> Volume In -> CLEAN (spectral) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPE
 
 - Latency is **constant** in every setting (about 157 ms at 48 kHz); your DAW compensates it automatically.
 - **LIVE** mode (header) drops it to about 16 ms for recording and playing live (see section 12).
-- **Bypass** is latency-compensated and bit-exact.
+- **Bypass** is latency-compensated and bit-exact. With **MATCH** on (1.0.2) the bypassed signal gets one smooth gain
+  so it is as loud as the processed output (level-matched A/B, see section 5.1); latency does not change.
 
 # 5. The window
 
@@ -82,13 +83,34 @@ Input -> Volume In -> CLEAN (spectral) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPE
 
 | Section | Controls |
 |---|---|
-| MONITOR | **Bypass** (whole plugin), **Delta** (hear only what CLEAN removes). The two exclude each other. Below: on/off for **CLEAN, RESYNTH, MOTION, SHAPER**. |
+| MONITOR | **Bypass** (whole plugin), **Delta** (hear only what CLEAN removes). The two exclude each other. **MATCH** (1.0.2): level-matched A/B - Bypass plays the original at the loudness of the processed sound; the header shows the applied offset (e.g. *A/B +1.8 dB*). Below: on/off for **CLEAN, RESYNTH, MOTION, SHAPER**. |
 | TUNE | **Strength** (how much CLEAN removes), **Detail** (sensitivity to fast fluctuations), **Attack / Release** (how fast the reduction reacts and recovers), **Bright** (high-shelf compensation above 6 kHz, -6 to +6 dB). |
 | ADVANCED | **HPSS Harmonic / Percussive** (how strictly tones and hits are protected), **Mask Knee** (soft knee of the reduction onset), **Transient** (protection of broadband onsets), **Res Depth / Selectivity / Res Threshold** (resonance suppressor), **Range** (maximum reduction), **Mix**, **Masking** (only remove what is audible). |
 | DE-CLICK | **ON/OFF**, **Amount**, **Sensitivity**; the header shows its latency and how many clicks were fixed. |
 | VOLUME | **AUTO GAIN** (output follows the input level), **LINK** (gang In/Out), **Volume In / Out**. |
 
 Hover over any control to see a tooltip that explains it.
+
+## 5.1 Level-matched A/B (MATCH)
+
+Our ears judge "louder = better": if the processed sound is 2 dB louder than the original, a bypass comparison
+says nothing about the sound itself. **MATCH** removes that difference.
+
+- **How it works:** EasyAudio measures the loudness (ITU-R BS.1770 short-term, 3 s window) of the original
+  (latency-aligned, before Volume In) all the time, and of the processed output while you listen to it. When you
+  press **Bypass** with MATCH on, the original is played with the difference as a gain, so both sides of the
+  comparison are equally loud. Everything that changes the level counts: CLEAN, RESYNTH, the SHAPER, Volume In / Out
+  and Auto Gain.
+- **The header** of the MONITOR section shows the gain that is applied right now, e.g. *A/B +1.8 dB* (the original
+  is raised by 1.8 dB because the processed sound is 1.8 dB louder). It is only shown while Bypass and MATCH are on.
+- **Measured while you listen:** the processed sound only exists while Bypass is off, so the offset is taken after
+  about 3 s of listening to the processed sound and then **held** while Bypass is on. After a big change of the
+  settings, listen to the processed sound for 3-4 s before pressing Bypass. Before the first measurement (for example
+  right after loading a project in Bypass) the offset is 0 dB.
+- **Limits:** the offset is kept within +-12 dB, near-silence (below -60 LUFS) is ignored, so pauses and fade-outs
+  do not change it, and a change of the offset glides in over about 60 ms (no clicks when you switch MATCH).
+- **Unchanged:** MATCH does nothing while Bypass is off, Delta works as before, the latency stays the same, and with
+  MATCH off (default) Bypass is bit-exact as always. Presets do not change MATCH.
 
 # 6. CLEAN tab
 
@@ -226,7 +248,7 @@ The detailed view of the same three band shapers plus the output clipper:
   Restore Lost (Suno Master), Analog Motion (Mix Bus), Wide & Alive (Stems), AI Snap Fix (De-Click).
 - **SAVE** stores your own preset as a `.clxpreset` file in `Documents/EasyAudio Presets` - shared by every DAW
   and by VST3 and CLAP.
-- A preset does not change Bypass, LIVE or the section on/off switches.
+- A preset does not change Bypass, MATCH, LIVE or the section on/off switches.
 
 # 12. Latency, LIVE and oversampling
 
@@ -252,7 +274,8 @@ The detailed view of the same three band shapers plus the output clipper:
 
 - **Too much removed?** Lower Strength, raise Mask Knee, turn Masking on, or lower the WEIGHT curve in that range.
 - **Always check with Delta** - if you hear music in Delta, it is too much.
-- **Louder is not better:** AUTO GAIN keeps the output at the input loudness, so you compare honestly.
+- **Louder is not better:** AUTO GAIN keeps the output at the input loudness, and **MATCH** (next to Bypass) makes
+  Bypass as loud as the processed sound, so you compare honestly.
 - **Plugin window too big/small:** drag the corner at the bottom right.
 - **CPU:** switch off blocks you don't use; set OS LIVE to Off; use Resolution Standard.
 - **macOS "damaged" message:** run `xattr -cr` on the plugin (section 2).
