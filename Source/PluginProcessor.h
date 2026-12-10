@@ -72,6 +72,8 @@ namespace ParamID
     inline constexpr const char* tsSustain   = "tsSustain";
     // added in EasyAudio 1.0.2: level-matched A/B (bypass follows the loudness of the processed output), default off
     inline constexpr const char* abMatch    = "abMatch";
+    // added in EasyAudio 1.0.3: CLEAN hole fill (matched noise into strongly reduced bins), default 0 = bit-exact 1.0.2 sound
+    inline constexpr const char* holeFill   = "cleanHoleFill";
     inline constexpr const char* airBand    = "airBandGain";
     inline constexpr const char* airBandHz  = "airBandFreq";
     // Mid/Side EQ: ch 0 = mid, 1 = side; what = HpOn, LowCut, BellOn, BellFreq, BellGain, BellQ, LpOn, HighCut

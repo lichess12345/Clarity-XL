@@ -12,6 +12,10 @@
 //  2) Resonance suppression: bins standing out of a smoothed spectral
 //     envelope by more than a threshold are pulled down; persistent
 //     (stationary) peaks are treated more strongly.
+//  Hole fill (EngineParams::holeFill, EasyAudio 1.0.3): where bins are pulled down, a little
+//  noise with the input's spectral envelope (1/6-octave and ~80 ms smoothed) and a random phase
+//  rotation is added back, so strong cleaning leaves no "holes" (musical-noise gurgle). The fill
+//  energy is capped at -12 dB of the (smoothed) removed energy per bin; 0 = not computed at all.
 //  Optional masking (EngineParams::masking): the artifact reduction is limited to artifacts that
 //  stick out of the masking threshold of the wanted (harmonic + percussive) signal, after the
 //  Johnston model as used in noise-repellent / libspecbleach: 1-Bark bands, Schroeder spreading
@@ -42,6 +46,7 @@ struct EngineParams
     float resThresholdDb= 3.0f;   // 0..12
     float rangeDb       = 12.0f;  // max reduction 3..24
     float masking       = 0.0f;   // 0..1 psychoacoustic masking: only reduce artifacts that are audible
+    float holeFill      = 0.0f;   // 0..1 (1.0.3) matched noise into the reduced bins; 0 = off (bit-exact)
     float mix           = 1.0f;   // 0..1
     float outputDb      = 0.0f;
     bool  delta         = false;
@@ -87,6 +92,12 @@ private:
     void processFrame (const EngineParams& p);
     void computeGains (const EngineParams& p);
     void computeAudibility (float mH2, float mP2);   // fills `audible` (0 = masked .. 1 = clearly audible) per bin
+    void addHoleFill (int c, float amount);           // 1.0.3: overlap-adds the fill noise of channel c to outFifo
+
+public:
+    static constexpr float holeFillCapDb = -12.0f;   // fill energy <= this, relative to the smoothed removed energy
+    static constexpr float holeFillSmoothMs = 80.0f; // temporal smoothing of the fill envelope
+private:
 
     double sr = 44100.0;
     int fftOrder = 11, fftSize = 2048, hop = 512, numBins = 1025;
@@ -118,6 +129,20 @@ private:
     std::array<std::array<float, maxBands>, maxBands> spread {};   // [maskee][masker], linear power
     std::vector<float> audible;                       // per bin, 0..1
     std::vector<float> scratch;
+
+    // hole fill (1.0.3)
+    bool fillActive = false;
+    std::vector<std::vector<float>> fillEnv, fillRem;  // per channel: time-smoothed, 1/6-oct smoothed input / removed power
+    std::vector<float> fillPow, fillRemPow;           // per bin scratch (current frame, before smoothing)
+    std::vector<double> fillPrefix, fillPrefix2;
+    std::vector<int> fillLo, fillHi;                  // 1/6-octave smoothing range per bin
+    std::vector<float> fillWin;                       // power-complementary sine window over the last synthLen samples, calibrated
+    std::vector<float> fillSpec;                      // 2*fftSize, the fill spectrum / time signal
+    std::vector<float> fillD;                         // 1 - reduction gain per bin (this frame)
+    std::vector<float> redDb;                         // final reduction per bin (dB, positive = cut), without the shelf
+    std::vector<uint16_t> fillPhase;                  // random rotation per bin (index into the table), shared by the channels
+    std::array<float, 1024> phCos {}, phSin {};
+    uint32_t rngState = 0x9E3779B9u;
 
     // display
     DisplayData display[2];

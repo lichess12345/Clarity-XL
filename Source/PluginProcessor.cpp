@@ -212,6 +212,8 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
              [] (float v, int) { return String (v, 0) + " dB"; });
     // appended (EasyAudio 1.0.2): level-matched A/B. Off by default: bypass stays bit-exact.
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::abMatch, 1 }, "A/B Match", false));
+    // appended (EasyAudio 1.0.3): CLEAN hole fill, default 0 keeps every existing project and preset bit-identical
+    add (ParamID::holeFill, "Hole Fill", { 0.0f, 1.0f, 0.01f }, 0.0f, pct);
     return { p.begin(), p.end() };
 }
 
@@ -292,6 +294,7 @@ clarity::EngineParams ClarityAudioProcessor::currentParams() const
     p.resThresholdDb = v (ParamID::resThr);
     p.rangeDb = v (ParamID::range);
     p.masking = v (ParamID::masking);
+    p.holeFill = v (ParamID::holeFill);
     p.mix = v (ParamID::mix);
     p.outputDb = v (ParamID::output);
     p.delta = v (ParamID::delta) > 0.5f;

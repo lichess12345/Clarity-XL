@@ -37,9 +37,18 @@ void SpectralEngine::buildWindows()
         const double prod = hann (n - (K - twoM), twoM);
         synWin[(size_t) n] = anaWin[(size_t) n] > 1e-9f ? (float) (prod / anaWin[(size_t) n]) : 0.0f;
     }
-    double sum = 0.0;
-    for (float w : anaWin) sum += w;
+    double sum = 0.0, sum2 = 0.0;
+    for (float w : anaWin) { sum += w; sum2 += (double) w * w; }
     magNorm = (float) (2.0 / sum);
+
+    // Hole fill: a random-phase spectrum with the per-bin power of the analysed frame spreads its energy evenly
+    // over the whole IFFT frame (variance sigma^2 * sum(a^2) / K for white input of variance sigma^2). Windowed
+    // with a sine window over the last 2M samples (sin^2 + cos^2 = 1 at hop M: constant power, no hop-rate
+    // ripple) and scaled by sqrt(K / sum(a^2)), the fill has the power of the spectrum it was built from.
+    fillWin.assign ((size_t) K, 0.0f);
+    const double fillScale = std::sqrt ((double) K / std::max (1e-12, sum2));
+    for (int n = K - twoM; n < K; ++n)
+        fillWin[(size_t) n] = (float) (fillScale * std::sin (pi * ((double) (n - (K - twoM)) + 0.5) / (double) twoM));
 }
 
 void SpectralEngine::prepare (double sampleRate, int /*maxBlockSize*/, int numChannels, int orderOffset)
@@ -90,6 +99,27 @@ void SpectralEngine::prepare (double sampleRate, int /*maxBlockSize*/, int numCh
             spread[(size_t) i][(size_t) j] = (float) std::pow (10.0, sfDb / 10.0);
         }
 
+    // hole fill: 1/6-octave smoothing ranges (+-1/12 octave around each bin, at least +-1 bin)
+    fillEnv.assign ((size_t) numCh, std::vector<float> (nb, 0.0f));
+    fillRem.assign ((size_t) numCh, std::vector<float> (nb, 0.0f));
+    fillPow.assign (nb, 0.0f); fillRemPow.assign (nb, 0.0f);
+    fillPrefix.assign (nb + 1, 0.0); fillPrefix2.assign (nb + 1, 0.0);
+    fillLo.resize (nb); fillHi.resize (nb);
+    for (int k = 0; k < numBins; ++k)
+    {
+        const int h = std::max (1, (int) std::lround ((double) k * (std::pow (2.0, 1.0 / 12.0) - 1.0)));
+        fillLo[(size_t) k] = std::max (0, k - h);
+        fillHi[(size_t) k] = std::min (numBins - 1, k + h);
+    }
+    fillSpec.assign ((size_t) fftSize * 2, 0.0f);
+    redDb.assign (nb, 0.0f); fillD.assign (nb, 0.0f);
+    fillPhase.assign (nb, 0);
+    for (size_t i = 0; i < phCos.size(); ++i)
+    {
+        const double a = 2.0 * 3.14159265358979323846 * (double) i / (double) phCos.size();
+        phCos[i] = (float) std::cos (a); phSin[i] = (float) std::sin (a);
+    }
+
     for (auto& d : display) { d.numBins = numBins; d.sampleRate = sr; d.reductionDb.fill (0.0f); d.spectrumDb.fill (-120.0f); }
     reset();
 }
@@ -102,6 +132,9 @@ void SpectralEngine::reset()
     std::fill (persist.begin(), persist.end(), 0.0f);
     std::fill (redSmooth.begin(), redSmooth.end(), 0.0f);
     std::fill (prevMagDb.begin(), prevMagDb.end(), -120.0f);
+    for (auto& v : fillEnv) std::fill (v.begin(), v.end(), 0.0f);
+    for (auto& v : fillRem) std::fill (v.begin(), v.end(), 0.0f);
+    fillActive = false; rngState = 0x9E3779B9u;
     fifoPos = 0; hopCounter = 0; histPos = 0;
 }
 
@@ -193,6 +226,28 @@ void SpectralEngine::processFrame (const EngineParams& p)
     }
 
     computeGains (p);
+
+    // Hole fill (1.0.3). Off (0) = not computed at all: the output stays bit-exact to 1.0.2.
+    const float fill = clamp01 (p.holeFill);
+    if (fill > 0.0f)
+    {
+        if (! fillActive)   // fresh start: no stale envelope from an earlier use
+        {
+            for (auto& v : fillEnv) std::fill (v.begin(), v.end(), 0.0f);
+            for (auto& v : fillRem) std::fill (v.begin(), v.end(), 0.0f);
+            fillActive = true;
+        }
+        for (int k = 0; k < numBins; ++k)   // one random rotation per bin and frame, shared by the channels
+        {
+            fillD[(size_t) k] = 1.0f - std::min (1.0f, dbToGain (-redDb[(size_t) k]));   // removed amplitude fraction
+            rngState ^= rngState << 13; rngState ^= rngState >> 17; rngState ^= rngState << 5;
+            fillPhase[(size_t) k] = (uint16_t) (rngState >> 22);   // 0..1023
+        }
+        for (int c = 0; c < numCh; ++c)
+            addHoleFill (c, fill);   // reads the unmodified analysis spectrum of channel c
+    }
+    else
+        fillActive = false;
 
     // Resynthesis
     for (int c = 0; c < numCh; ++c)
@@ -336,6 +391,7 @@ void SpectralEngine::computeGains (const EngineParams& p)
         const float r  = 0.25f * r0 + 0.5f * redSmooth[(size_t) k] + 0.25f * r2;
         const float shelf = p.brightDb * smoothstep (4000.0f, 10000.0f, binHz[(size_t) k]);
         gains[(size_t) k] = dbToGain (shelf - r);
+        redDb[(size_t) k] = r;
         maxRed = std::max (maxRed, r);
         if (k < DisplayData::maxBins)
         {
@@ -350,6 +406,68 @@ void SpectralEngine::computeGains (const EngineParams& p)
     maxReductionDisplay.store (maxRed);
 
     std::copy (magDb.begin(), magDb.end(), prevMagDb.begin());
+}
+
+void SpectralEngine::addHoleFill (int c, float amount)
+{
+    // Per bin k of channel c (X = analysis spectrum, g = reduction gain without the brightness shelf):
+    //   P  = |X|^2 and R = (1 - g)^2 |X|^2 (removed power), both averaged over 1/6 octave,
+    //   Pt, Rt = the same, smoothed over time (one pole, holeFillSmoothMs): steady, no gurgle of its own
+    //   A  = amount * min ((1 - g) * sqrt (Pt), cap * sqrt (min (Rt, 4 R)))
+    // (1 - g) keeps the fill out of bins that are not reduced; the cap (-12 dB of the removed energy) makes sure
+    // it only fills holes and never rebuilds the artifact; min (Rt, 4 R) lets it stop when the removal stops.
+    // Fill = A * (X / |X|) * exp (i psi_k): the random rotation psi_k is shared by both channels, so the fill
+    // keeps the input's inter-channel phase per bin (mono stays mono, a side-only signal gets a side-only fill,
+    // uncorrelated stereo gets an uncorrelated fill) while it is uncorrelated with the signal itself. Each channel
+    // gets its own energy (energy-matched per channel).
+    const auto& X = fftBuf[(size_t) c];
+    auto& env = fillEnv[(size_t) c];
+    auto& rem = fillRem[(size_t) c];
+    const float a = std::exp (-((float) hop / (float) sr) / (holeFillSmoothMs * 0.001f));
+    const float cap = dbToGain (holeFillCapDb);
+    const size_t nb = (size_t) numBins;
+
+    fillPrefix[0] = fillPrefix2[0] = 0.0;
+    for (size_t k = 0; k < nb; ++k)
+    {
+        const float re = X[2 * k], im = X[2 * k + 1];
+        const float pw = re * re + im * im;
+        const float d = fillD[k];
+        fillPow[k] = pw;
+        fillRemPow[k] = d * d * pw;
+        fillPrefix[k + 1]  = fillPrefix[k]  + (double) pw;
+        fillPrefix2[k + 1] = fillPrefix2[k] + (double) fillRemPow[k];
+    }
+
+    auto& F = fillSpec;
+    std::fill (F.begin(), F.end(), 0.0f);
+    for (size_t k = 1; k + 1 < nb; ++k)   // DC and Nyquist stay empty (real bins)
+    {
+        const int lo = fillLo[k], hi = fillHi[k];
+        const double inv = 1.0 / (double) (hi - lo + 1);
+        const float pf = (float) std::max (0.0, (fillPrefix[(size_t) hi + 1]  - fillPrefix[(size_t) lo])  * inv);
+        const float rf = (float) std::max (0.0, (fillPrefix2[(size_t) hi + 1] - fillPrefix2[(size_t) lo]) * inv);
+        env[k] = pf + a * (env[k] - pf);
+        rem[k] = rf + a * (rem[k] - rf);
+
+        const float d = fillD[k];
+        if (d <= 0.0f) continue;
+        const float A = amount * std::min (d * std::sqrt (env[k]), cap * std::sqrt (std::min (rem[k], 4.0f * rf)));
+        if (! (A > 0.0f)) continue;
+
+        const float re = X[2 * k], im = X[2 * k + 1];
+        const float m = std::sqrt (fillPow[k]);
+        float ur = 1.0f, ui = 0.0f;
+        if (m > 1e-20f) { ur = re / m; ui = im / m; }
+        const float pc = phCos[fillPhase[k]], ps = phSin[fillPhase[k]];
+        F[2 * k]     = A * (ur * pc - ui * ps);
+        F[2 * k + 1] = A * (ur * ps + ui * pc);
+    }
+
+    fft->performRealOnlyInverseTransform (F.data());
+    auto& o = outFifo[(size_t) c];
+    for (int n = fftSize - synthLen; n < fftSize; ++n)
+        o[(size_t) ((fifoPos + n) % fftSize)] += F[(size_t) n] * fillWin[(size_t) n];
 }
 
 void SpectralEngine::computeAudibility (float mH2, float mP2)
