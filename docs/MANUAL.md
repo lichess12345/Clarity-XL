@@ -1,7 +1,7 @@
 ---
 title: "EasyAudio User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.0.0"
+version: "1.0.1"
 ---
 
 # 1. Overview
@@ -238,7 +238,15 @@ The detailed view of the same three band shapers plus the output clipper:
   RENDER is used automatically when your DAW bounces offline.
 - **BAND FILTER** (MOTION / SHAPER crossovers): **Min Phase** (LR24), **Analog** (LR12), **Mixed** (minimum phase
   below MIXED SPLIT, linear phase above; default split 250 Hz, so the default 150 Hz crossover is minimum phase and
-  the bass band does not pre-ring - before 1.0.0 the default was 140 Hz, which left every crossover linear phase), **Linear Phase** (with LIN. SLOPE).
+  the bass band does not pre-ring - before 1.0.0 the default was 140 Hz, which left every crossover linear phase), **Linear Phase** (with LIN. SLOPE)
+  and **Low Pre-Ring** (1.0.1, with LIN. SLOPE).
+- **Low Pre-Ring** keeps the exact band shapes of Linear Phase but gives the low bands the causal phase of a
+  minimum-phase crossover ("phase blend": the LR crossover phases are blended - full at the 150 Hz split, about half
+  at 1.2 kHz, none at 6 kHz). Result for the default splits: the bass band no longer rings *before* a kick or bass
+  note (energy arriving more than 1 ms early drops from -9 dB to below -140 dB, low-mid band from -17 dB to -67 dB),
+  highs stay linear phase, the band sum is still flat and the latency does not change. The price is a few ms of
+  group delay below about 150 Hz, which is inaudible there. Use it when Linear Phase makes kicks or basslines
+  sound smeared or "pre-echoed".
 
 # 13. Tips and troubleshooting
 
