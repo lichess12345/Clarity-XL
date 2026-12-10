@@ -11,7 +11,7 @@ DOCS = Path(__file__).resolve().parent
 
 GROUPS = [  # (title, id regex) - first match wins
     ("Monitor and global", r"^(bypass|delta|abMatch|liveMode|resolution|osLive|osRender|input|output|ioLink|autoGain|cleanOn|enhanceOn|motionOn|satOn)$"),
-    ("CLEAN", r"^(strength|detail|attack|release|bright|harmonic|percussive|knee|transient|resDepth|resSelectivity|resThreshold|range|mix|cleanMasking|node\d.*)$"),
+    ("CLEAN", r"^(strength|detail|attack|release|bright|harmonic|percussive|knee|transient|resDepth|resSelectivity|resThreshold|range|mix|cleanMasking|cleanHoleFill|node\d.*)$"),
     ("DE-CLICK", r"^declick"),
     ("RESYNTHESIS", r"^(sub|subNote|lowHarm|midHarm|highHarm|air|airBand.*)$"),
     ("MOTION", r"^(motionRate|xover[123]|b\d.*)$"),
@@ -81,7 +81,7 @@ def add_page_numbers(pdf: Path, version: str):
             w, h = float(page.mediabox.width), float(page.mediabox.height)
             buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(w, h))
             c.setFont("Helvetica", 8); c.setFillGray(0.45)
-            c.drawCentredString(w / 2, 22, f"EasyAudio {version}  -  page {i + 1} / {n}")
+            c.drawCentredString(w / 2, 11, f"EasyAudio {version}  -  page {i + 1} / {n}")
             c.save(); buf.seek(0)
             page.merge_page(PdfReader(buf).pages[0])
         writer.add_page(page)
