@@ -1,7 +1,7 @@
 ---
 title: "EasyAudio User Manual"
 subtitle: "Restoration and mastering plugin for AI-generated and codec-damaged audio"
-version: "1.0.2"
+version: "1.0.3"
 ---
 
 # 1. Overview
@@ -58,12 +58,13 @@ manual.
 | Whistling resonances | **Resonance Tamer** |
 | Static, lifeless stereo | **Analog Motion (Mix Bus)** or **Wide & Alive (Stems)** |
 | Dull top end, cut off above 16 kHz | **Air Regen** 20-40 %, then **Air Band** at 10-20 kHz |
+| Strong cleaning sounds hollow or "gurgly" | **Hole Fill** 20-40 % (CLEAN, ADVANCED) |
 | Bass wobbles in stereo | ANALYZER tab: **Bass Mono** 100 % at 100-150 Hz, check with **Audition** |
 
 # 4. Signal flow
 
 ```
-Input -> Volume In -> CLEAN (spectral) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPER (3 bands + OUT CLIP)
+Input -> Volume In -> CLEAN (spectral + Hole Fill) -> DE-CLICK -> RESYNTH -> MOTION -> SHAPER (3 bands + OUT CLIP)
       -> DC removal -> STEREO / M-S EQ -> Auto Gain -> Volume Out -> OUT CLIP true-peak guard -> Output
 ```
 
@@ -125,9 +126,30 @@ A resonance suppressor additionally tames narrow peaks that ring for too long.
 - **RESOLUTION:** *Standard* (one 2048-point analysis) or *Multi* (4096 below 2 kHz for precise bass, 1024 above
   for fast highs).
 - **Masking** (right panel): with a psychoacoustic model only artefacts that are actually audible are removed.
+- **Hole Fill** (right panel, 1.0.3): puts a little soft noise back where CLEAN cuts deep - see section 6.1.
 - **DE-CLICK** (right panel) removes the short metallic snaps AI codecs put on syllable onsets. Only the part
   above 2.5 kHz of the click is lowered; kicks and rimshots are recognised (they also have low frequencies) and
   left alone.
+
+## 6.1 Hole Fill
+
+Strong cleaning can leave **holes**: bins that are pulled far down while their neighbours stay, so the rest of the
+sound gets a hollow, "watery" or gurgling quality (the classic *musical noise* of spectral cleaners). **Hole Fill**
+(ADVANCED, below Masking) adds a little noise back into exactly those holes:
+
+- The noise has the **tone of the music**: its spectrum follows the input, smoothed over 1/6 octave and about 80 ms,
+  so it is steady and has no gurgle of its own.
+- It goes **only where CLEAN reduces** - bins that are not touched get no fill - and it is **capped at -12 dB of the
+  energy that was removed** there. It fills holes, it never rebuilds the artefact you just removed.
+- It **stops with the removal**: when CLEAN stops cutting (or the music stops), the fill stops too.
+- **Stereo stays stereo:** a mono signal gets a mono fill, a side-only signal a side-only fill.
+- **Delta** includes it: Delta still plays exactly *input minus output*.
+- **0 % = off** (default): the sound is identical to version 1.0.2. Old projects and presets load at 0 %.
+  No extra latency, in every setting.
+
+**How to use it:** after setting Strength / Range high enough to remove the artefacts, raise Hole Fill to
+**20-40 %** and listen to sustained notes and reverb tails - they should sound full again, without the shimmer
+coming back. 100 % is the maximum the cap allows; with gentle cleaning Hole Fill has almost nothing to do.
 
 # 7. RESYNTHESIS (strip below every tab)
 
@@ -273,6 +295,7 @@ The detailed view of the same three band shapers plus the output clipper:
 # 13. Tips and troubleshooting
 
 - **Too much removed?** Lower Strength, raise Mask Knee, turn Masking on, or lower the WEIGHT curve in that range.
+- **Cleaned sound hollow, watery or gurgling?** Raise **Hole Fill** (20-40 %) instead of lowering Strength.
 - **Always check with Delta** - if you hear music in Delta, it is too much.
 - **Louder is not better:** AUTO GAIN keeps the output at the input loudness, and **MATCH** (next to Bypass) makes
   Bypass as loud as the processed sound, so you compare honestly.
