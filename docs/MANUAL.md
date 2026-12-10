@@ -22,7 +22,7 @@ Every block can be switched off; a block that is off costs no CPU and leaves the
 # 2. Installation
 
 Download the zip for your system from the GitHub **Releases** page
-(`https://github.com/lichess12345/Clarity-XL/releases`). Each zip contains `VST3/`, `CLAP/`, `Standalone/` and this
+(`https://github.com/lichess12345/EasyAudio/releases`). Each zip contains `VST3/`, `CLAP/`, `Standalone/` and this
 manual.
 
 | System | VST3 folder | CLAP folder |
@@ -258,7 +258,7 @@ The detailed view of the same three band shapers plus the output clipper:
   Giannoulis/Massberg/Reiss auto attack, asymmetric STFT windows, ADAA).
 - All product names mentioned in the documentation are trademarks of their owners; EasyAudio is not affiliated
   with them and contains none of their code.
-- License: **AGPL-3.0**. Source code: `https://github.com/lichess12345/Clarity-XL`.
+- License: **AGPL-3.0**. Source code: `https://github.com/lichess12345/EasyAudio`.
 
 # Appendix A - All parameters
 

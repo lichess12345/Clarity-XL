@@ -245,10 +245,14 @@ int main() {
     }
     {   // matrix: mid only leaves the side signal untouched and vice versa
         auto L = sine (1000, 0.4), R = sine (1000, 0.25, 0.9);
-        auto ref = runHub (L, R, ShaperParams{}, 0);
+        // Linear-phase split: its band sum is a pure delay, so the neutral reference is bit-comparable.
+        // (Min-phase crossovers add an allpass to the whole signal once a band is active - expected, not M/S leakage;
+        //  since 1.0.0 the default Mixed split of 250 Hz makes the 150 Hz crossover min phase.)
+        ShaperParams base; base.filter.mode = XoverMode::Linear;
+        auto ref = runHub (L, R, base, 0);
         double errS = 0, errM = 0, chgM = 0, chgS = 0;
         for (float msb : { 1.0f, -1.0f }) {
-            ShaperParams sp; sp.band[1].on = true; sp.band[1].curve = Curve::HardClip; sp.band[1].driveDb = 12; sp.band[1].msBias = msb;
+            ShaperParams sp = base; sp.band[1].on = true; sp.band[1].curve = Curve::HardClip; sp.band[1].driveDb = 12; sp.band[1].msBias = msb;
             auto o = runHub (L, R, sp, 0);
             for (size_t i = (size_t) sr; i < (size_t) sr * 2 - 600; ++i) {
                 const double m = 0.5*(o.first[i]+o.second[i]) - 0.5*(ref.first[i]+ref.second[i]);
