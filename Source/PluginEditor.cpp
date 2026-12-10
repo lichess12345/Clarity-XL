@@ -463,6 +463,10 @@ ClarityMainView::ClarityMainView (ClarityAudioProcessor& p) : proc (p), graph (p
     setupBar (masking, ParamID::masking, "Masking");
     masking.slider.setTooltip ("Psychoacoustic masking: only remove artifacts that are audible next to the music. "
                                "0 % = clean everything (classic), 100 % = leave masked artifacts alone (more natural, less removal).");
+    setupBar (holeFill, ParamID::holeFill, "Hole Fill");   // 1.0.3
+    holeFill.slider.setTooltip ("Hole Fill: puts a little soft noise with the music's own tone back where CLEAN cuts deep, "
+                                "so strong cleaning leaves no holes or watery 'musical noise'. It never adds more than a fraction "
+                                "of what was removed. 0 % = off (identical to 1.0.2). Start around 20-40 % with strong settings.");
     setupBar (output, ParamID::output, "Volume Out");
     setupBar (input, ParamID::input, "Volume In");
     linkBtn.setClickingTogglesState (true);
@@ -636,7 +640,8 @@ void ClarityMainView::updateSectionStates()
                        &release.slider, &release.label, &bright.slider, &bright.label,
                        &harmonic.slider, &harmonic.label, &percussive.slider, &percussive.label, &knee.slider, &knee.label,
                        &transient.slider, &transient.label, &resDepth.slider, &resDepth.label, &resSel.slider, &resSel.label,
-                       &resThr.slider, &resThr.label, &range.slider, &range.label, &mix.slider, &mix.label, &masking.slider, &masking.label, &deltaBtn }, st[0] == 1);
+                       &resThr.slider, &resThr.label, &range.slider, &range.label, &mix.slider, &mix.label, &masking.slider, &masking.label,
+                       &holeFill.slider, &holeFill.label, &deltaBtn }, st[0] == 1);
     graph.setAlpha (st[0] == 1 ? 1.0f : 0.35f);
     setGroupEnabled ({ &eSub.slider, &eSub.label, &eSubFreq.slider, &eSubFreq.label, &eLow.slider, &eLow.label,
                        &eMid.slider, &eMid.label, &eHigh.slider, &eHigh.label, &eAir.slider, &eAir.label,
@@ -726,7 +731,7 @@ void ClarityMainView::paint (juce::Graphics& g)
         g.setColour (accent); g.drawText (abText, r, juce::Justification::right);
     }
     section ("TUNE", 150);
-    section ("ADVANCED", 350);
+    section ("ADVANCED", 345);
     section ("VOLUME", 662);   // 1.5.2: DE-CLICK (own component) sits between ADVANCED and VOLUME
 }
 
@@ -814,12 +819,12 @@ void ClarityMainView::resized()
         small[i]->slider.setBounds (cx, cy + 14, sw, 72);
     }
 
-    // advanced bars: 2 columns x 5 rows
-    Bar* bars[] = { &harmonic, &percussive, &knee, &transient, &resDepth, &resSel, &resThr, &range, &mix, &masking };
+    // advanced bars: 2 columns x 6 rows (1.0.3: + Hole Fill; rows 38 px apart so DE-CLICK keeps its place)
+    Bar* bars[] = { &harmonic, &percussive, &knee, &transient, &resDepth, &resSel, &resThr, &range, &mix, &masking, &holeFill };
     const int colW = (w - 12) / 2;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < (int) std::size (bars); ++i)
     {
-        const int cx = x0 + (i % 2) * (colW + 12), cy = 370 + (i / 2) * 44;
+        const int cx = x0 + (i % 2) * (colW + 12), cy = 363 + (i / 2) * 38;
         bars[i]->label.setBounds (cx, cy, colW, 14);
         bars[i]->slider.setBounds (cx - 2, cy + 14, colW + 4, 24);
     }
