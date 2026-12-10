@@ -1,5 +1,6 @@
 // Offline self-test for the Clarity-XL engine.
 #include "SpectralEngine.h"
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <random>
@@ -12,6 +13,8 @@ static double rms (const std::vector<float>& v, size_t from)
     for (size_t i = from; i < v.size(); ++i) { s += (double) v[i] * v[i]; ++n; }
     return std::sqrt (s / std::max<size_t> (1, n));
 }
+
+static int e1Frame (double sr) { return sr > 60000.0 ? 4096 : 2048; }   // one STFT frame of the default engine
 
 static void run (SpectralEngine& e, std::vector<float>& L, std::vector<float>& R, const EngineParams& p)
 {
@@ -236,6 +239,158 @@ int main()
         std::printf ("[5] default CLEAN, mean reduction by band:");
         for (int b = 0; b < 6; ++b) std::printf ("  %.0f-%.0fk %.1f dB", edges[b] / 1000, edges[b + 1] / 1000, sum[b] / frames);
         std::printf ("\n");
+    }
+    // 6) Hole fill (1.0.3): strongly cleaned "watery" band 5-11 kHz over a chord. (a) 0 % = the engine without fill,
+    //    bit-exact; (b) the hole (output vs input energy in the cleaned band) gets shallower, the added energy stays
+    //    below the cap (-12 dB of the removed energy) and is steadier than what was removed; (c) switching is
+    //    click-free, the output stays finite, fill stops with the signal, mono in -> mono fill; (d) latency unchanged.
+    {
+        const size_t M = (size_t) (sr * 6);
+        std::vector<float> sL (M), sR (M);
+        std::mt19937 r6 (11);
+        std::normal_distribution<float> g (0.0f, 1.0f);
+        std::uniform_real_distribution<double> u01 (0.0, 1.0);
+        const int nSub = 16;
+        std::vector<double> fc (nSub), lp1 (nSub * 2, 0.0), lp2 (nSub * 2, 0.0), amT (nSub, 0.5), amS (nSub, 0.5);
+        for (int j = 0; j < nSub; ++j) fc[(size_t) j] = 5000.0 * std::pow (11000.0 / 5000.0, (double) j / (nSub - 1));
+        const double lc = std::exp (-2 * M_PI * 120.0 / sr), amc = std::exp (-1.0 / (0.004 * sr));
+        for (size_t i = 0; i < M; ++i)
+        {
+            const double t = (double) i / sr;
+            double s = 0.0;
+            for (int h = 1; h <= 8; ++h)
+                for (double f0 : { 220.0, 329.6 }) s += 0.06 / h * std::sin (2 * M_PI * f0 * h * t + h);
+            double hl = 0.0, hr = 0.0;
+            for (int j = 0; j < nSub; ++j)
+            {
+                if (i % 480 == 0) amT[(size_t) j] = u01 (r6) * u01 (r6);   // sparse, fast random AM ("gurgle")
+                amS[(size_t) j] = amT[(size_t) j] + amc * (amS[(size_t) j] - amT[(size_t) j]);
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& a1 = lp1[(size_t) (2 * j + c)]; auto& a2 = lp2[(size_t) (2 * j + c)];
+                    a1 = lc * a1 + (1 - lc) * g (r6); a2 = lc * a2 + (1 - lc) * a1;
+                    (c == 0 ? hl : hr) += 0.08 * amS[(size_t) j] * a2 * std::sin (2 * M_PI * fc[(size_t) j] * t + c);
+                }
+            }
+            sL[i] = (float) (s + hl); sR[i] = (float) (s + hr);
+        }
+        EngineParams p; p.strength = 2.0f; p.detail = 0.8f; p.rangeDb = 24.0f; p.resDepth = 0.0f; p.nodeAmt = { 0.0f, 0.0f, 0.0f, 0.0f };
+        auto runFill = [&] (float fill, std::vector<float>& L, std::vector<float>& R, const std::vector<float>& inL, const std::vector<float>& inR,
+                            size_t switchAt = 0, float fillAfter = -1.0f) {
+            SpectralEngine e; e.prepare (sr, 512, 2); L = inL; R = inR;
+            for (size_t pos = 0; pos < L.size(); pos += 480) {
+                EngineParams q = p; q.holeFill = (switchAt > 0 && pos >= switchAt) ? fillAfter : fill;
+                const int n = (int) std::min<size_t> (480, L.size() - pos);
+                float* ch[2] = { L.data() + pos, R.data() + pos }; e.process (ch, 2, n, q); }
+            return e.getLatencySamples(); };
+        std::vector<float> L0, R0, L1, R1, Lx, Rx;
+        int lat0 = 0;
+        { SpectralEngine e; e.prepare (sr, 512, 2); L0 = sL; R0 = sR; lat0 = e.getLatencySamples(); run (e, L0, R0, p); }   // no fill field touched
+        std::vector<float> Lz, Rz; const int latZ = runFill (0.0f, Lz, Rz, sL, sR);
+        const int lat1 = runFill (1.0f, L1, R1, sL, sR);
+        const bool exact = Lz == L0 && Rz == R0;
+
+        // band energy via 4096-point Hann STFT, 5.5-10.5 kHz, second half of the file
+        juce::dsp::FFT bfft (12);
+        auto bandEnergy = [&] (const std::vector<float>& v, size_t shift, double f1, double f2, std::vector<double>* perFrame) {
+            std::vector<float> buf (8192); double sum = 0;
+            for (size_t s0 = M / 3; s0 + 4096 + shift < M; s0 += 1024) {
+                std::fill (buf.begin(), buf.end(), 0.0f);
+                for (int n = 0; n < 4096; ++n) buf[(size_t) n] = v[s0 + shift + (size_t) n] * (float) (0.5 - 0.5 * std::cos (2 * M_PI * n / 4096));
+                bfft.performFrequencyOnlyForwardTransform (buf.data(), true);
+                double e = 0; for (int k = (int) (f1 / sr * 4096); k <= (int) (f2 / sr * 4096); ++k) e += (double) buf[(size_t) k] * buf[(size_t) k];
+                sum += e; if (perFrame) perFrame->push_back (10 * std::log10 (e + 1e-20)); }
+            return sum; };
+        std::vector<float> diffFill (M, 0.0f), removed (M, 0.0f);
+        for (size_t i = (size_t) lat0; i < M; ++i) { diffFill[i] = L1[i] - L0[i]; removed[i] = sL[i - (size_t) lat0] - L0[i]; }
+        const double eIn = bandEnergy (sL, 0, 5500, 10500, nullptr);
+        const double eOut0 = bandEnergy (L0, (size_t) lat0, 5500, 10500, nullptr), eOut1 = bandEnergy (L1, (size_t) lat0, 5500, 10500, nullptr);
+        std::vector<double> fFill, fRem;
+        const double eFill = bandEnergy (diffFill, (size_t) lat0, 5500, 10500, &fFill), eRem = bandEnergy (removed, (size_t) lat0, 5500, 10500, &fRem);
+        const double hole0 = 10 * std::log10 (eOut0 / eIn), hole1 = 10 * std::log10 (eOut1 / eIn), capRel = 10 * std::log10 (eFill / eRem);
+        // the cap per 1/3-octave band too
+        double worstCap = -100;
+        for (double fb = 5600; fb * 1.26 < 10500; fb *= 1.26)
+            worstCap = std::max (worstCap, 10 * std::log10 (bandEnergy (diffFill, (size_t) lat0, fb, fb * 1.26, nullptr) / bandEnergy (removed, (size_t) lat0, fb, fb * 1.26, nullptr)));
+        auto stdDev = [] (const std::vector<double>& v) { double m = 0, q = 0; for (double x : v) m += x; m /= (double) v.size(); for (double x : v) q += (x - m) * (x - m); return std::sqrt (q / (double) v.size()); };
+        // frame-to-frame fluctuation of the band energy (dB): the fill must be steadier than what is removed
+        auto flux = [] (const std::vector<double>& v) { double s = 0; for (size_t i = 1; i < v.size(); ++i) s += std::abs (v[i] - v[i - 1]); return s / (double) (v.size() - 1); };
+        const double flFill = flux (fFill), flRem = flux (fRem);
+        // chord (below 2 kHz) untouched by the fill
+        const double lowFill = bandEnergy (diffFill, (size_t) lat0, 150, 1800, nullptr), lowIn = bandEnergy (sL, 0, 150, 1800, nullptr);
+        const double lowRel = 10 * std::log10 (lowFill / lowIn + 1e-30);
+        const bool okB = hole0 < -6.0 && hole1 > hole0 + 1.5 && capRel <= -12.0 + 0.5 && worstCap <= -11.0 && flFill < flRem && lowRel < -30.0;
+        std::printf ("[6] hole fill: 0 %% bit-exact %s | cleaned band 5.5-10.5 kHz: hole %.1f dB -> %.1f dB with 100 %% fill "
+                     "| added energy %.1f dB re removed (worst 1/3 oct %.1f, cap %.0f) | fluctuation fill %.1f vs removed %.1f dB/frame (sd %.1f / %.1f) "
+                     "| fill below 1.8 kHz %.1f dB re input  %s\n",
+                     exact ? "yes" : "NO", hole0, hole1, capRel, worstCap, (double) SpectralEngine::holeFillCapDb, flFill, flRem, stdDev (fFill), stdDev (fRem),
+                     lowRel, exact && okB ? "OK" : "FAIL");
+        fails += exact && okB ? 0 : 1;
+        double h50; { std::vector<float> Lh, Rh; runFill (0.5f, Lh, Rh, sL, sR); h50 = 10 * std::log10 (bandEnergy (Lh, (size_t) lat0, 5500, 10500, nullptr) / eIn); }
+        std::printf ("    hole depth at 0 / 50 / 100 %%: %.1f / %.1f / %.1f dB\n", hole0, h50, hole1);
+
+        // (c) switching 0 -> 100 % -> 0: no click (largest sample step around the switches vs. elsewhere), finite,
+        //     back to bit-exact after the switch-off has passed through the STFT
+        const size_t sw1 = (size_t) (2.0 * sr) / 480 * 480, sw2 = (size_t) (4.0 * sr) / 480 * 480;
+        {
+            SpectralEngine e; e.prepare (sr, 512, 2); Lx = sL; Rx = sR;
+            for (size_t pos = 0; pos < M; pos += 480) {
+                EngineParams q = p; q.holeFill = (pos >= sw1 && pos < sw2) ? 1.0f : 0.0f;
+                float* ch[2] = { Lx.data() + pos, Rx.data() + pos }; e.process (ch, 2, (int) std::min<size_t> (480, M - pos), q); }
+        }
+        bool finite = true; for (size_t i = 0; i < M; ++i) finite = finite && std::isfinite (Lx[i]) && std::isfinite (Rx[i]);
+        auto maxStep = [&] (const std::vector<float>& v, size_t a, size_t b) { double m = 0; for (size_t i = a; i < b; ++i) m = std::max (m, (double) std::abs (v[i] - v[i - 1])); return m; };
+        auto rmsWin = [&] (const std::vector<float>& v, size_t a, size_t b) { double s2 = 0; for (size_t i = a; i < b; ++i) s2 += (double) v[i] * v[i]; return 10 * std::log10 (s2 / (double) (b - a) + 1e-30); };
+        const size_t pad = (size_t) e1Frame (sr);
+        const double stepSw = std::max (maxStep (Lx, sw1 + (size_t) lat0 - pad, sw1 + (size_t) lat0 + pad), maxStep (Lx, sw2 + (size_t) lat0 - pad, sw2 + (size_t) lat0 + pad));
+        const double stepRef = maxStep (L1, sw1 + (size_t) lat0 - pad, sw2 + (size_t) lat0 + pad);   // the steadily filled output in the same span
+        // level change over the switch: 20 ms RMS just before vs just after
+        const size_t w20 = (size_t) (0.02 * sr);
+        double jump = 0;
+        for (size_t sw : { sw1, sw2 }) { const size_t c0 = sw + (size_t) lat0; jump = std::max (jump, std::abs (rmsWin (Lx, c0 - w20, c0) - rmsWin (Lx, c0, c0 + w20))); }
+        size_t firstDiff = M; for (size_t i = sw2; i < M; ++i) if (Lx[i] != L0[i] || Rx[i] != R0[i]) firstDiff = i;
+        const bool backExact = firstDiff < sw2 + (size_t) (2 * lat0 + 4096);   // last differing sample within one frame after the switch
+        const bool okC = finite && stepSw <= 1.05 * stepRef && jump < 1.0 && backExact;
+        std::printf ("[6c] switching 0 -> 100 -> 0 %%: finite %d, max step at the switches %.4f vs %.4f while filled, 20 ms level jump %.2f dB, "
+                     "bit-exact again %d samples after the switch-off  %s\n", finite, stepSw, stepRef, jump, (int) (firstDiff == M ? 0 : firstDiff - sw2), okC ? "OK" : "FAIL");
+        fails += okC ? 0 : 1;
+
+        // fill stops with the signal (no noise tail), mono in -> mono fill, uncorrelated stereo -> uncorrelated, energy-matched fill
+        std::vector<float> cutL = sL, cutR = sR; const size_t cut = (size_t) (3.0 * sr);
+        for (size_t i = cut; i < M; ++i) cutL[i] = cutR[i] = 0.0f;
+        std::vector<float> Lc, Rc; runFill (1.0f, Lc, Rc, cutL, cutR);
+        const double tail = rmsWin (Lc, cut + (size_t) lat0 + (size_t) (0.1 * sr), cut + (size_t) lat0 + (size_t) (0.3 * sr));
+        std::vector<float> Lm, Rm; runFill (1.0f, Lm, Rm, sL, sL);
+        const bool mono = Lm == Rm;
+        // L/R coherence of the fill in the cleaned band (cross spectrum, 4096 Hann frames), where the input is uncorrelated stereo
+        double cLR = 0, eL = 0, eR = 0;
+        {
+            std::vector<float> fl (8192), fr (8192);
+            for (size_t s0 = M / 3; s0 + 4096 < M; s0 += 2048) {
+                std::fill (fl.begin(), fl.end(), 0.0f); std::fill (fr.begin(), fr.end(), 0.0f);
+                for (int n = 0; n < 4096; ++n) { const float w = (float) (0.5 - 0.5 * std::cos (2 * M_PI * n / 4096));
+                    fl[(size_t) n] = (L1[s0 + (size_t) n] - L0[s0 + (size_t) n]) * w; fr[(size_t) n] = (R1[s0 + (size_t) n] - R0[s0 + (size_t) n]) * w; }
+                bfft.performRealOnlyForwardTransform (fl.data(), true); bfft.performRealOnlyForwardTransform (fr.data(), true);
+                for (int k = (int) (5500.0 / sr * 4096); k <= (int) (10500.0 / sr * 4096); ++k) {
+                    const double ar = fl[(size_t) (2 * k)], ai = fl[(size_t) (2 * k + 1)], br = fr[(size_t) (2 * k)], bi = fr[(size_t) (2 * k + 1)];
+                    cLR += ar * br + ai * bi; eL += ar * ar + ai * ai; eR += br * br + bi * bi; } }
+        }
+        const double corr = cLR / std::sqrt (eL * eR), balDb = 10 * std::log10 (eL / eR);
+        const bool okS = tail < -100.0 && mono && std::abs (corr) < 0.2 && std::abs (balDb) < 1.0 && latZ == lat0 && lat1 == lat0;
+        std::printf ("[6d] fill 100 %%: level 100-300 ms after the input stops %.0f dB, mono in -> L == R %d, stereo fill L/R correlation (cleaned band, uncorrelated input) %.2f, "
+                     "L/R energy %+.2f dB, latency %d = %d  %s\n", tail, mono, corr, balDb, lat1, lat0, okS ? "OK" : "FAIL");
+        fails += okS ? 0 : 1;
+
+        // Delta keeps meaning "difference to the input": with fill, Delta = removed - filled, so output + delta = input
+        std::vector<float> Ld, Rd;
+        { SpectralEngine e; e.prepare (sr, 512, 2); Ld = sL; Rd = sR; EngineParams q = p; q.holeFill = 1.0f; q.delta = true; run (e, Ld, Rd, q); }
+        double err = 0, ref = 0;
+        for (size_t i = (size_t) lat0 * 2; i < M; ++i) { const double d = (L1[i] + Ld[i]) - sL[i - (size_t) lat0]; err += d * d; ref += (double) sL[i - (size_t) lat0] * sL[i - (size_t) lat0]; }
+        const double recDb = 10 * std::log10 (err / ref + 1e-30);
+        const double dRem = 10 * std::log10 (bandEnergy (Ld, (size_t) lat0, 5500, 10500, nullptr) / eRem);
+        std::printf ("[6e] delta with 100 %% fill: output + delta = input (%.1f dB), delta band energy %+.2f dB re removed-only  %s\n",
+                     recDb, dRem, recDb < -80 ? "OK" : "FAIL");
+        fails += recDb < -80 ? 0 : 1;
     }
     std::printf (fails == 0 ? "ALL TESTS PASSED\n" : "%d TEST(S) FAILED\n", fails);
     return fails;

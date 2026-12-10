@@ -280,6 +280,47 @@ static int procTest()
                      && std::abs (v ("s3TrAtk") - 0.4f) < 1e-4f && std::abs (v ("s1TrSus") + 0.2f) < 1e-4f && v (ParamID::tsOn) < 0.5f;
         std::printf ("1.4 -> 1.5 state migration (ASYM -> Both, transient shaper -> per band): %s\n", ok ? "OK" : "FAIL"); fails += ok ? 0 : 1;
     }
+    {   // 1.0.3 hole fill: default 0, constant latency, finite, bit-exact again after switching it off (standard + multi resolution)
+        auto runFill = [&] (int mode, std::function<float (int)> fillAt, std::vector<float>& out, int& latency) {
+            ClarityAudioProcessor proc; proc.setPlayConfigDetails (2, 2, sr, bs); proc.prepareToPlay (sr, bs);
+            setP (proc, ParamID::strength, 2.0f); setP (proc, ParamID::range, 24.0f); setP (proc, ParamID::resolution, (float) mode);
+            setP (proc, ParamID::autoGain, 0);   // auto gain has a 1.5 s memory of the output level
+            latency = proc.getLatencySamples(); juce::AudioBuffer<float> buf (2, bs); juce::MidiBuffer midi; out.clear();
+            std::mt19937 rng (21); std::normal_distribution<float> nd (0, 1);
+            for (int b = 0; b < 500; ++b) {
+                setP (proc, ParamID::holeFill, fillAt (b));
+                for (int i = 0; i < bs; ++i) { const double t = (double) (b * bs + i) / sr;
+                    const float am = (float) (0.5 + 0.5 * std::sin (2 * M_PI * 9 * t) * std::sin (2 * M_PI * 2.3 * t));
+                    const float tone = 0.15f * (float) std::sin (2 * M_PI * 220 * t);
+                    buf.setSample (0, i, tone + 0.05f * am * nd (rng) * (float) std::sin (2 * M_PI * 7000 * t));
+                    buf.setSample (1, i, tone + 0.05f * am * nd (rng) * (float) std::sin (2 * M_PI * 7000 * t + 1)); }
+                proc.processBlock (buf, midi); for (int i = 0; i < bs; ++i) { out.push_back (buf.getSample (0, i)); out.push_back (buf.getSample (1, i)); } } };
+        bool def0 = false;
+        { ClarityAudioProcessor q; def0 = q.apvts.getRawParameterValue (ParamID::holeFill)->load() == 0.0f; }
+        bool ok = def0;
+        for (int mode : { 0, 1 })
+        {
+            std::vector<float> o0, o1, oT; int l0 = 0, l1 = 0, lT = 0;
+            runFill (mode, [] (int) { return 0.0f; }, o0, l0);
+            runFill (mode, [] (int) { return 1.0f; }, o1, l1);
+            runFill (mode, [] (int b) { return b >= 150 && b < 300 ? 1.0f : 0.0f; }, oT, lT);
+            bool finite = true; double diff = 0, ref = 0;
+            for (size_t i = 0; i < o1.size(); ++i) { finite = finite && std::isfinite (o1[i]) && std::isfinite (oT[i]);
+                if (i > o1.size() / 2) { diff += (double) (o1[i] - o0[i]) * (o1[i] - o0[i]); ref += (double) o0[i] * o0[i]; } }
+            // after switching off: the CLEAN output is bit-exact again (ClarityEngineTest [6c]); later stages with memory
+            // (1 Hz DC removal) let the difference fade out: last second < -90 dBFS
+            double tailDiff = 0; for (size_t i = oT.size() - (size_t) sr * 2; i < oT.size(); ++i) tailDiff = std::max (tailDiff, (double) std::abs (oT[i] - o0[i]));
+            const bool back = tailDiff < 3e-5;
+            bool before = true; for (size_t i = 0; i < (size_t) (150 * bs) * 2; ++i) before = before && oT[i] == o0[i];
+            const double addDb = 10 * std::log10 (diff / ref + 1e-30);
+            const bool okM = l0 == l1 && l0 == lT && finite && back && before && addDb > -60 && addDb < -10;
+            std::printf ("hole fill (%s): default %s, latency %d = %d, finite %d, fill adds %.1f dB re output, "
+                         "bit-exact before switching on %d, 2 s after switching off max diff %.1e %s\n", mode ? "multi" : "standard", def0 ? "0 %" : "NOT 0",
+                         l1, l0, finite, addDb, before, tailDiff, okM ? "OK" : "FAIL");
+            ok = ok && okM;
+        }
+        fails += ok ? 0 : 1;
+    }
     {   // Auto oversampling: factor from the Nyquist target and the sample rate
         const bool ok = ClarityAudioProcessor::laneForTarget (3, 48000) == 2 && ClarityAudioProcessor::laneForTarget (3, 96000) == 1
                      && ClarityAudioProcessor::laneForTarget (3, 192000) == 0 && ClarityAudioProcessor::laneForTarget (2, 44100) == 1
