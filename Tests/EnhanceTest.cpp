@@ -40,8 +40,8 @@ int main() {
         }
     }
     // ---- BandSplitter: every mode sums back to the (delayed / allpassed) input --------
-    const char* mn[4] = { "MinPhase", "Analog", "Mixed", "Linear" };
-    for (int mode = 0; mode < 4; ++mode) {
+    const char* mn[5] = { "MinPhase", "Analog", "Mixed", "Linear", "LowPreRing" };
+    for (int mode = 0; mode < 5; ++mode) {
         double worst = 0, worstErr = 0;
         for (double f : { 40.0, 100.0, 300.0, 1000.0, 3000.0, 8000.0, 15000.0 }) {
             BandSplitter bs; bs.prepare (sr, 1, 3, 2048, 256);
@@ -57,6 +57,30 @@ int main() {
             if (mode == 3) for (size_t i = (size_t) D + 1000; i < y.size(); ++i) worstErr = std::max (worstErr, (double) std::abs (y[i] - x[i - (size_t) D])); }
         const bool ok = worst < 0.05 && (mode != 3 || worstErr < 1e-4);
         std::printf ("split %-8s: sum flatness %.3f dB%s %s\n", mn[mode], worst, mode == 3 ? (" , exact-delay err " + std::to_string (worstErr)).c_str() : "", ok ? "OK" : "FAIL"); fails += ok ? 0 : 1; }
+    // ---- 1.0.1 Low Pre-Ring: energy of the low bands that arrives > 1 ms before the impulse (centre D) ----
+    {
+        auto preRing = [&] (XoverMode mode, int band) {
+            BandSplitter bs; bs.prepare (sr, 1, 3, 2048, 256);
+            BandSplitter::Config c; c.mode = mode; c.hz = { 150.0f, 1200.0f, 6000.0f }; bs.setConfig (c);
+            const int D = bs.getLatency(); const size_t n = 16384; std::vector<float> x (n, 0.0f), y (n);
+            x[4096] = 1.0f;
+            std::vector<std::vector<float>> b (4, std::vector<float> (256));
+            for (size_t pos = 0; pos < n; pos += 256) {
+                const float* in[1] = { x.data() + pos }; float* bp[4][1] = { { b[0].data() }, { b[1].data() }, { b[2].data() }, { b[3].data() } };
+                float* const* bpp[4] = { bp[0], bp[1], bp[2], bp[3] }; bs.process (in, 1, 256, bpp);
+                for (int i = 0; i < 256; ++i) y[pos + i] = b[(size_t) band][i]; }
+            const size_t centre = 4096 + (size_t) D, guard = (size_t) (0.001 * sr);
+            double pre = 0, all = 0;
+            for (size_t i = 0; i < n; ++i) { all += (double) y[i] * y[i]; if (i + guard < centre) pre += (double) y[i] * y[i]; }
+            return 10.0 * std::log10 (pre / std::max (all, 1e-30) + 1e-30); };
+        const double l0 = preRing (XoverMode::Linear, 0), p0 = preRing (XoverMode::LowPreRing, 0);
+        const double l1 = preRing (XoverMode::Linear, 1), p1 = preRing (XoverMode::LowPreRing, 1);
+        const double l3 = preRing (XoverMode::Linear, 3), p3 = preRing (XoverMode::LowPreRing, 3);
+        const bool ok = p0 < l0 - 30.0 && p1 < l1 - 10.0 && p0 < -60.0;
+        std::printf ("low pre-ring: energy >1 ms early, band0 %.1f -> %.1f dB, band1 %.1f -> %.1f dB, band3 %.1f -> %.1f dB %s\n",
+                     l0, p0, l1, p1, l3, p3, ok ? "OK" : "FAIL");
+        fails += ok ? 0 : 1;
+    }
     // band isolation (linear phase, 24 dB): 3 kHz tone mostly in band 2 (1.2k..6k)
     { BandSplitter bs; bs.prepare (sr, 1, 3, 2048, 256); BandSplitter::Config c; c.mode = XoverMode::Linear; c.hz = { 120.0f, 1200.0f, 6000.0f }; bs.setConfig (c);
       std::vector<std::vector<float>> acc (4); std::vector<std::vector<float>> b (4, std::vector<float> (256));

@@ -192,6 +192,64 @@ void BandSplitter::designMinPhaseFromMagnitude (std::vector<float>& h, double sr
     }
 }
 
+void BandSplitter::designFromResponse (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag,
+                                       const std::function<double (double)>& phase, bool unityDc)
+{
+    const int M = juce::nextPowerOfTwo (8 * N);
+    int fo = 0; while ((1 << fo) < M) ++fo;
+    juce::dsp::FFT f (fo);
+    std::vector<float> buf ((size_t) (2 * M), 0.0f);
+    for (int k = 0; k <= M / 2; ++k)
+    {
+        const double hz = (double) k * sr / (double) M, a = mag (hz), ph = (k == 0 || k == M / 2) ? 0.0 : phase (hz);
+        buf[(size_t) (2 * k)] = (float) (a * std::cos (ph));
+        buf[(size_t) (2 * k + 1)] = (float) (a * std::sin (ph));
+    }
+    // JUCE's real inverse expects the packed half spectrum; the sign of the imaginary part follows exp(+i w n)
+    f.performRealOnlyInverseTransform (buf.data());
+    h.assign ((size_t) N, 0.0f);
+    const int c = N / 2, flat = c / 2;
+    double sum = 0.0;
+    for (int n = 1; n < N; ++n)
+    {
+        const int t = n - c, at = std::abs (t);
+        const double w = at <= flat ? 1.0 : 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * (double) (at - flat) / (double) (c - flat));
+        h[(size_t) n] = (float) (buf[(size_t) ((t + M) % M)] * w);
+        sum += h[(size_t) n];
+    }
+    if (unityDc && std::abs (sum) > 1e-9) for (auto& v : h) v = (float) (v / sum);
+}
+
+double BandSplitter::blendWeight (double fc)
+{
+    // research (Liski 2018: >10 ms group delay is inaudible below 200 Hz): full min-phase character
+    // at the bass split, fading to pure linear phase at 6 kHz; very low splits capped at 0.5
+    double w = juce::jlimit (0.0, 1.0, 1.0 - std::log2 (fc / 150.0) / std::log2 (6000.0 / 150.0));
+    if (fc < 80.0) w = std::min (w, 0.5);
+    return w;
+}
+
+double BandSplitter::blendPhase (double hz, const float* x, int k, double sr)
+{
+    // LR4 sum = 2nd-order Butterworth allpass: phase -2 atan2 (sqrt2 u, 1 - u^2), u = f / fc (0 .. -2 pi)
+    auto raw = [x, k] (double f)
+    {
+        double p = 0.0;
+        for (int j = 0; j < k; ++j)
+        {
+            const double u = f / (double) x[j];
+            p += blendWeight ((double) x[j]) * -2.0 * std::atan2 (std::sqrt (2.0) * u, 1.0 - u * u);
+        }
+        return p;
+    };
+    const double ny = 0.5 * sr, pN = raw (ny);
+    const double target = std::round (pN / (2.0 * juce::MathConstants<double>::pi)) * 2.0 * juce::MathConstants<double>::pi;
+    const double t0 = 0.6 * ny;
+    double s = hz <= t0 ? 0.0 : (hz - t0) / (ny - t0);
+    s = s * s * (3.0 - 2.0 * s);                                  // smoothstep: real response at Nyquist
+    return raw (hz) + (target - pN) * s;
+}
+
 void BandSplitter::designLowpass (std::vector<float>& h, double sr, float fc, int order, int N)
 {
     designFromMagnitude (h, sr, N, [fc, order] (double hz) { return 1.0 / (1.0 + std::pow (hz / (double) fc, (double) order)); }, true);
@@ -270,19 +328,32 @@ void BandSplitter::setConfig (const Config& in)
     for (int i = 0; i < K && same; ++i) same = near (x[(size_t) i], sorted[(size_t) i]);
     if (same) return;
 
-    if (iirOnly && (c.mode == XoverMode::Linear || c.mode == XoverMode::Mixed))
+    if (iirOnly && (c.mode == XoverMode::Linear || c.mode == XoverMode::Mixed || c.mode == XoverMode::LowPreRing))
         c.mode = XoverMode::MinPhase;   // no FIR available: every crossover is IIR
     int nIIR = 0;
     switch (c.mode)
     {
         case XoverMode::MinPhase: case XoverMode::Analog: nIIR = K; break;
-        case XoverMode::Linear: nIIR = 0; break;
+        case XoverMode::Linear: case XoverMode::LowPreRing: nIIR = 0; break;
         case XoverMode::Mixed: while (nIIR < K && x[(size_t) nIIR] < c.mixHz) ++nIIR; break;
     }
     // the FIR part has to be accepted first (it may still be crossfading a previous change)
-    irs.resize ((size_t) (K - nIIR));
-    for (int j = nIIR; j < K; ++j)
-        designLowpass (irs[(size_t) (j - nIIR)], sr, x[(size_t) j], std::clamp (c.slope, 2, 8), firLen);
+    const bool blend = c.mode == XoverMode::LowPreRing && ! iirOnly;
+    irs.resize ((size_t) (K - nIIR + (blend ? 1 : 0)));
+    if (blend)
+    {
+        const double rate = sr; const auto xs = x; const int k = K;
+        auto ph = [rate, xs, k] (double hz) { return blendPhase (hz, xs.data(), k, rate); };
+        for (int j = 0; j < K; ++j)
+        {
+            const double fc = x[(size_t) j], ord = (double) std::clamp (c.slope, 2, 8);
+            designFromResponse (irs[(size_t) j], sr, firLen, [fc, ord] (double hz) { return 1.0 / (1.0 + std::pow (hz / fc, ord)); }, ph, true);
+        }
+        designFromResponse (irs[(size_t) K], sr, firLen, [] (double) { return 1.0; }, ph, true);   // shared allpass for the top band
+    }
+    else
+        for (int j = nIIR; j < K; ++j)
+            designLowpass (irs[(size_t) (j - nIIR)], sr, x[(size_t) j], std::clamp (c.slope, 2, 8), firLen);
     if (! iirOnly && ! fir.setIRs (irs)) return;   // try again next block
 
     const bool structureChanged = ! configured || nIIR != numIIR || (c.mode == XoverMode::Analog) != lr2;
@@ -306,6 +377,7 @@ void BandSplitter::setConfig (const Config& in)
                 ch.lpA[(size_t) j].reset(); ch.lpB[(size_t) j].reset(); ch.hpA[(size_t) j].reset(); ch.hpB[(size_t) j].reset();
                 for (auto& b : ch.comp) b[(size_t) j].reset();
             }
+    useAp = blend;
     cfg = c; sorted = x; configured = true;
 }
 
@@ -350,7 +422,7 @@ void BandSplitter::process (const float* const* in, int numChannels, int n, floa
             // complementary FIR bands: lp1, lp2-lp1, ..., delayed - lpN
             float prev = 0.0f;
             for (int j = 0; j < nf; ++j) { out[m + j] = y[j] - prev; prev = y[j]; }
-            out[K] = rD - prev;
+            out[K] = (useAp ? y[nf] : rD) - prev;   // LowPreRing: top band = shared allpass - lpN
             for (int band = 0; band <= K; ++band) bands[band][c][i] = out[band];
         }
 }

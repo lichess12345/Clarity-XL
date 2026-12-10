@@ -869,7 +869,8 @@ FilterControls::FilterControls (ClarityAudioProcessor& p) : proc (p)
     modeAtt  = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ParamID::xMode, mode);
     slopeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ParamID::xSlope, slope);
     mode.setTooltip ("Band filters (global, Motion + Shaper). Min Phase: LR 24 dB IIR, no pre-ringing. Analog: LR 12 dB, soft overlap. "
-                     "Mixed: min phase below the split, linear phase above. Linear Phase: no phase shift, short symmetric ringing.");
+                     "Mixed: min phase below the split, linear phase above. Linear Phase: no phase shift, short symmetric ringing. "
+                     "Low Pre-Ring: Linear Phase magnitudes with a min-phase-like phase in the bass - no pre-ringing in the low bands.");
     slope.setTooltip ("Characteristic of the linear-phase crossovers");
     mixHz.setSliderStyle (juce::Slider::LinearHorizontal);
     mixHz.setTextBoxStyle (juce::Slider::TextBoxRight, false, 58, 15);

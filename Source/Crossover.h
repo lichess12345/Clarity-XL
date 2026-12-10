@@ -4,6 +4,11 @@
 //  Analog   : Linkwitz-Riley 12 dB/oct IIR (gentle analog-style overlap)
 //  Mixed    : IIR (min phase) for crossovers below 'mixHz', linear phase above
 //  Linear   : linear-phase FIR (LR magnitude, Hann window -> short, symmetric ringing)
+//  LowPreRing (1.0.1, "phase blend"): the same LR magnitudes as Linear, but every low-pass and the
+//             identity path share one phase curve - a weighted blend of the LR crossover allpass phases
+//             (weight 1 at <=150 Hz, ~0.45 at 1.2 kHz, 0 at >=6 kHz). Low bands get the causal phase of a
+//             min-phase crossover (no pre-ringing), highs stay linear phase. Band sum = that allpass,
+//             magnitude exactly flat, latency unchanged (a few ms of group delay below ~150 Hz).
 // The FIR part is complementary (bands = differences of low-passes), so the band sum
 // is always exact: a pure delay (linear) or delay + allpass (IIR crossovers).
 // Latency is constant (FIR centre + partition) in every mode, so switching never moves PDC.
@@ -18,7 +23,7 @@
 namespace clarity
 {
 
-enum class XoverMode { MinPhase = 0, Analog, Mixed, Linear };
+enum class XoverMode { MinPhase = 0, Analog, Mixed, Linear, LowPreRing };
 
 struct Biquad
 {
@@ -38,7 +43,7 @@ struct Biquad
 class PartitionedFir
 {
 public:
-    static constexpr int maxIRs = 3;
+    static constexpr int maxIRs = 4;   // 3 low-passes + the shared allpass (LowPreRing)
     void prepare (int irLength, int blockSize, int numChannels);
     // each irLength long; returns false while a previous change is still crossfading
     bool setIRs (const std::vector<std::vector<float>>& irs);
@@ -109,6 +114,13 @@ public:
 
     // linear-phase low-pass with LR-shaped magnitude 1/(1+(f/fc)^order), length N, centre N/2
     static void designLowpass (std::vector<float>& h, double sr, float fc, int order, int N);
+    // FIR from magnitude + phase (phase relative to the centre N/2; must be 0 at DC). Tukey window
+    // (flat to +-N/4, cosine to +-N/2) so the longer post-ringing of a lagging phase is kept.
+    static void designFromResponse (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag,
+                                    const std::function<double (double)>& phase, bool unityDc);
+    // LowPreRing: blended LR allpass phase for crossovers x[0..k-1], tapered to a multiple of 2*pi at Nyquist
+    static double blendPhase (double hz, const float* x, int k, double sr);
+    static double blendWeight (double fc);
     // generic linear-phase FIR from a zero-phase magnitude response (Hann window, centre N/2)
     static void designFromMagnitude (std::vector<float>& h, double sr, int N, const std::function<double (double)>& mag, bool unityDc);
     // minimum-phase FIR with the same magnitude (homomorphic / real-cepstrum method): no pre-ringing,
@@ -127,6 +139,7 @@ private:
     double sr = 48000.0;
     int K = 3, D = 0, numCh = 2, firLen = 2048, numIIR = 0;
     bool lr2 = false;
+    bool useAp = false;                  // LowPreRing: last FIR output is the shared allpass
     bool iirOnly = false;
     Config cfg; bool configured = false;
     std::array<float, maxX> sorted {};

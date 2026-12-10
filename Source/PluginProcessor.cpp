@@ -95,7 +95,7 @@ APVTS::ParameterLayout ClarityAudioProcessor::createLayout()
 
     // global band-filter character (Motion + Shaper)
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xMode, 1 }, "Band Filter",
-                 StringArray { "Min Phase", "Analog", "Mixed", "Linear Phase" }, 2));
+                 StringArray { "Min Phase", "Analog", "Mixed", "Linear Phase", "Low Pre-Ring" }, 2));   // 1.0.1: Low Pre-Ring appended (old indices unchanged)
     add (ParamID::xMixHz, "Mixed Split", { 60.0f, 400.0f, 1.0f, 0.5f }, 250.0f, hz);   // 1.0.0: 140 -> 250 Hz so the default 150 Hz crossover is min phase
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::xSlope, 1 }, "Linear Slope",
                  StringArray { "12 dB/oct", "24 dB/oct", "48 dB/oct" }, 1));
@@ -317,7 +317,7 @@ clarity::EnhanceParams ClarityAudioProcessor::currentEnhance() const
 static clarity::FilterCfg filterCfg (const juce::AudioProcessorValueTreeState& apvts)
 {
     clarity::FilterCfg f;
-    f.mode = (clarity::XoverMode) juce::jlimit (0, 3, (int) apvts.getRawParameterValue (ParamID::xMode)->load());
+    f.mode = (clarity::XoverMode) juce::jlimit (0, 4, (int) apvts.getRawParameterValue (ParamID::xMode)->load());
     f.mixHz = apvts.getRawParameterValue (ParamID::xMixHz)->load();
     const int sl = (int) apvts.getRawParameterValue (ParamID::xSlope)->load();
     f.slope = sl == 0 ? 2 : (sl == 1 ? 4 : 8);
